@@ -71,6 +71,11 @@ class CameraController(ctx: Context, private val listener: Listener) {
     @Volatile var physChars: CameraCharacteristics? = null; private set
     @Volatile var rawActive = false; private set
     val s = ShotSettings()
+    /** Auto-ISO in Tv / TAv needs one real meter reading first; until then the preview runs on auto exposure. */
+    @Volatile var metered = false; private set
+    private var meterFrames = 0
+    /** Correction from the live picture brightness, so auto-ISO follows the scene in Tv / TAv. */
+    @Volatile var isoMul = 1f; private set
     @Volatile var aeExp = 10_000_000L
     @Volatile var aeIso = 100
 
@@ -80,6 +85,10 @@ class CameraController(ctx: Context, private val listener: Listener) {
             closeInternal()
             val token = ++openToken
             lens = l
+            zoomFallback = false
+            metered = false
+            meterFrames = 0
+            isoMul = 1f
             try {
                 val ch = cm.getCameraCharacteristics(l.cameraId)
                 chars = ch
@@ -120,10 +129,25 @@ class CameraController(ctx: Context, private val listener: Listener) {
         }
     }
 
+    /** True when this phone won't stream a hidden lens directly, so we reach it through the zoom ratio instead. */
+    @Volatile var zoomFallback = false; private set
+
     private fun createSession(d: CameraDevice, l: Lens, prev: Size, token: Int, withRaw: Boolean) {
         val surfaces = mutableListOf(previewSurface!!, jpegReader!!.surface)
-        val rr = if (withRaw) rawReader else null
+        val rr = if (withRaw && !zoomFallback) rawReader else null
         if (rr != null) surfaces.add(rr.surface)
+        val usePhysical = l.physicalId != null && !zoomFallback
+
+        fun retry(): Boolean {
+            if (token != openToken) return true
+            if (rr != null) { createSession(d, l, prev, token, false); return true }
+            if (l.physicalId != null && !zoomFallback && Build.VERSION.SDK_INT >= 30) {
+                zoomFallback = true
+                createSession(d, l, prev, token, false); return true
+            }
+            return false
+        }
+
         val stateCb = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(ss: CameraCaptureSession) {
                 if (token != openToken) { ss.close(); return }
@@ -133,23 +157,27 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 main.post { listener.onCameraReady(l, prev) }
             }
             override fun onConfigureFailed(ss: CameraCaptureSession) {
-                if (rr != null && token == openToken) createSession(d, l, prev, token, false)
-                else fail("This lens could not start")
+                if (!retry()) fail("This lens could not start")
             }
         }
         try {
             if (Build.VERSION.SDK_INT >= 28) {
                 val outs = surfaces.map { sf ->
-                    OutputConfiguration(sf).apply { if (l.physicalId != null) setPhysicalCameraId(l.physicalId) }
+                    OutputConfiguration(sf).apply { if (usePhysical) setPhysicalCameraId(l.physicalId) }
                 }
                 val exec = Executor { r -> handler.post(r) }
-                d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, exec, stateCb))
+                val cfg = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, exec, stateCb)
+                if (usePhysical && Build.VERSION.SDK_INT >= 29) {
+                    val ok = try { d.isSessionConfigurationSupported(cfg) } catch (e: Exception) { true }
+                    if (!ok) { if (!retry()) fail("This lens is locked by the phone maker"); return }
+                }
+                d.createCaptureSession(cfg)
             } else {
                 @Suppress("DEPRECATION")
                 d.createCaptureSession(surfaces, stateCb, handler)
             }
         } catch (e: Exception) {
-            if (rr != null) createSession(d, l, prev, token, false) else fail(e.message ?: "Session failed")
+            if (!retry()) fail(e.message ?: "Session failed")
         }
     }
 
@@ -187,6 +215,13 @@ class CameraController(ctx: Context, private val listener: Listener) {
             if (ae != null && ae != CaptureResult.CONTROL_AE_MODE_OFF) {
                 if (exp != null) aeExp = exp
                 if (iso != null) aeIso = iso
+                isoMul = 1f
+                val state = result.get(CaptureResult.CONTROL_AE_STATE)
+                meterFrames++
+                if (!metered && (state == CaptureResult.CONTROL_AE_STATE_CONVERGED || meterFrames > 30)) {
+                    metered = true
+                    if (s.mode >= 2) update()
+                }
             }
             val now = System.currentTimeMillis()
             if (now - lastMeterPost > 300 && exp != null && iso != null) {
@@ -220,8 +255,22 @@ class CameraController(ctx: Context, private val listener: Listener) {
         }
     }
 
+    private fun autoIso() = s.mode >= 2 && !(s.mode == 4 && s.iso > 0)
+
+    /** Live brightness (0..1, before the recipe) from the viewfinder. Nudges auto-ISO toward a normal exposure. */
+    fun feedLuma(mean: Float) {
+        handler.post {
+            val l = lens ?: return@post
+            if (!metered || !l.manualOk || !autoIso() || mean <= 0.001f) return@post
+            val factor = Math.pow((0.45 / mean), 2.2).coerceIn(0.25, 4.0)
+            if (Math.abs(Math.log(factor)) < 0.12) return@post
+            isoMul = (isoMul * Math.pow(factor, 0.5).toFloat()).coerceIn(1f / 64f, 64f)
+            update()
+        }
+    }
+
     fun manualIso(expNs: Long): Int {
-        val target = aeExp.toDouble() * aeIso / expNs * 2.0.pow(s.ev.toDouble())
+        val target = aeExp.toDouble() * aeIso / expNs * 2.0.pow(s.ev.toDouble()) * isoMul
         return target.toInt()
     }
 
@@ -230,7 +279,7 @@ class CameraController(ctx: Context, private val listener: Listener) {
         val pc = physChars ?: return
         b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
         b.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-        val manual = l.manualOk && s.mode >= 2
+        val manual = l.manualOk && s.mode >= 2 && (metered || (s.mode == 4 && s.iso > 0))
         if (manual) {
             val expRange = pc.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
             val isoRange = pc.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
@@ -275,6 +324,12 @@ class CameraController(ctx: Context, private val listener: Listener) {
                     }
                 }
             }
+        }
+        if (zoomFallback && Build.VERSION.SDK_INT >= 30) {
+            val range = chars?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            var z = l.eq.toFloat() / LensScanner.mainEq
+            if (range != null) z = z.coerceIn(range.lower, range.upper)
+            b.set(CaptureRequest.CONTROL_ZOOM_RATIO, z)
         }
         if (l.apertures.size > 1 && s.aperture > 0f) b.set(CaptureRequest.LENS_APERTURE, s.aperture)
         if (l.ois) b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)

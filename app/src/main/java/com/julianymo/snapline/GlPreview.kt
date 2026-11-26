@@ -17,6 +17,8 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     GLSurfaceView(ctx, attrs), GLSurfaceView.Renderer, SurfaceTexture.OnFrameAvailableListener {
 
     var onTexture: ((SurfaceTexture) -> Unit)? = null
+    /** Average brightness of the raw camera picture (0..1), about three times a second. */
+    var onLuma: ((Float) -> Unit)? = null
 
     @Volatile var shade = 0f
     @Volatile var grain = 0f
@@ -39,6 +41,9 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     private var vh = 1
     private var frame = 0
     private lateinit var verts: FloatBuffer
+    private var fbo = 0
+    private var fboTex = 0
+    private val px = ByteBuffer.allocateDirect(16 * 16 * 4).order(ByteOrder.nativeOrder())
 
     init {
         setEGLContextClientVersion(2)
@@ -68,6 +73,14 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         verts = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         verts.put(floatArrayOf(-1f, -1f, 0f, 0f, 1f, -1f, 1f, 0f, -1f, 1f, 0f, 1f, 1f, 1f, 1f, 1f))
         verts.position(0)
+        val ft = IntArray(1); GLES20.glGenTextures(1, ft, 0); fboTex = ft[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTex)
+        texParams(GLES20.GL_TEXTURE_2D)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 16, 16, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+        val fb = IntArray(1); GLES20.glGenFramebuffers(1, fb, 0); fbo = fb[0]
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTex, 0)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         val s = SurfaceTexture(oes)
         s.setOnFrameAvailableListener(this)
         st?.release()
@@ -103,6 +116,28 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
             lutDirty = false
         }
         frame++
+        if (frame % 10 == 0 && onLuma != null) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+            GLES20.glViewport(0, 0, 16, 16)
+            draw(false, 16, 16)
+            px.position(0)
+            GLES20.glReadPixels(0, 0, 16, 16, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glViewport(0, 0, vw, vh)
+            var sum = 0f
+            for (i in 0 until 256) {
+                val r = px.get(i * 4).toInt() and 255
+                val g = px.get(i * 4 + 1).toInt() and 255
+                val bl = px.get(i * 4 + 2).toInt() and 255
+                sum += (0.299f * r + 0.587f * g + 0.114f * bl) / 255f
+            }
+            val mean = sum / 256f
+            post { onLuma?.invoke(mean) }
+        }
+        draw(true, vw, vh)
+    }
+
+    private fun draw(full: Boolean, w: Int, h: Int) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(prog)
@@ -116,14 +151,14 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
 
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(prog, "uTexM"), 1, false, tm, 0)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uN"), lutN.toFloat())
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uUseLut"), if (hasLut) 1f else 0f)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uShade"), shade)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uGrain"), grain)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uZebra"), if (zebra) 1f else 0f)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uPeak"), if (peak) 1f else 0f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uUseLut"), if (hasLut && full) 1f else 0f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uShade"), if (full) shade else 0f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uGrain"), if (full) grain else 0f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uZebra"), if (zebra && full) 1f else 0f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uPeak"), if (peak && full) 1f else 0f)
         GLES20.glUniform3f(GLES20.glGetUniformLocation(prog, "uPeakCol"), peakCol[0], peakCol[1], peakCol[2])
         GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uTexel"), 1f / bufW, 1f / bufH)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uView"), vw.toFloat(), vh.toFloat())
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uView"), w.toFloat(), h.toFloat())
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uTime"), (frame % 97).toFloat())
 
         val aPos = GLES20.glGetAttribLocation(prog, "aPos")

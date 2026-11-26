@@ -56,7 +56,10 @@ object Pipeline {
         else -> ExifInterface.ORIENTATION_NORMAL
     }
 
-    fun decode(bytes: ByteArray, maxPx: Long = 26_000_000L): Bitmap? {
+    /** Biggest photo we can safely hold in memory on this phone (we need about two copies at once). */
+    val safePx: Long get() = (Runtime.getRuntime().maxMemory() / 10L).coerceIn(4_000_000L, 26_000_000L)
+
+    fun decode(bytes: ByteArray, maxPx: Long = safePx): Bitmap? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
         var ss = 1

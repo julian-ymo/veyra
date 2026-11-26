@@ -100,7 +100,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
     // drive modes
     private var intervalOn = false
-    private var intervalStack: Stacker? = null
+    @Volatile private var intervalStack: Stacker? = null
     private var intervalShots = 0
     private var intervalMeta: ShotMeta? = null
     private var intervalName = ""
@@ -265,6 +265,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         vf = AspectFrame(this, 3f / 4f)
         gl = GlPreview(this)
         gl.onTexture = { tex -> st = tex; openCamera() }
+        gl.onLuma = { mean -> cam.feedLuma(mean) }
         vf.addView(gl, FrameLayout.LayoutParams(MATCH, MATCH))
         multiImg = ImageView(this).apply { alpha = 0.45f; scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE }
         vf.addView(multiImg, FrameLayout.LayoutParams(MATCH, MATCH))
