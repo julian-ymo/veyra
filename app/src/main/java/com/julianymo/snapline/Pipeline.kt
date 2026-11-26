@@ -295,3 +295,23 @@ class Stacker {
         return out
     }
 }
+
+/** The camera's own untouched JPEG, kept privately so any photo can be re-rendered with another recipe,
+ *  even on phones that can't read RAW. Keeps the newest 300. */
+object Originals {
+    private fun dir(ctx: Context) = File(ctx.filesDir, "originals").apply { mkdirs() }
+    private fun file(ctx: Context, name: String) = File(dir(ctx), "$name.jpg")
+
+    fun save(ctx: Context, name: String, bytes: ByteArray) {
+        try { file(ctx, name).writeBytes(bytes); prune(ctx) } catch (e: Exception) { }
+    }
+    fun get(ctx: Context, name: String): ByteArray? = try { file(ctx, name).takeIf { it.exists() }?.readBytes() } catch (e: Exception) { null }
+    fun has(ctx: Context, name: String) = file(ctx, name).exists()
+    fun count(ctx: Context) = dir(ctx).listFiles()?.size ?: 0
+    fun sizeMb(ctx: Context) = (dir(ctx).listFiles()?.sumOf { it.length() } ?: 0L) / (1024 * 1024)
+    fun clear(ctx: Context) { dir(ctx).listFiles()?.forEach { it.delete() } }
+    private fun prune(ctx: Context, keep: Int = 300) {
+        val fs = dir(ctx).listFiles()?.sortedByDescending { it.lastModified() } ?: return
+        fs.drop(keep).forEach { it.delete() }
+    }
+}

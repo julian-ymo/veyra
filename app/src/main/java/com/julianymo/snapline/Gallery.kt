@@ -129,7 +129,8 @@ class ViewerActivity : Activity() {
         val base = name.substringBeforeLast('.')
         dng = Store.list(this).firstOrNull { it.name == "$base.dng" }
 
-        body.addView(sectionTitle(if (dng != null) "Re-apply recipe · from RAW" else "Re-apply recipe (needs the RAW file)"))
+        val canRedo = dng != null || Originals.has(this, base)
+        body.addView(sectionTitle(if (canRedo) "Re-apply recipe" else "Re-apply recipe (no RAW or original kept)"))
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val strip = hbox()
         scroll.addView(strip)
@@ -199,24 +200,46 @@ class ViewerActivity : Activity() {
 
     private fun reapply(r: Recipe) {
         val d = dng
-        if (d == null) { Toast.makeText(this, "This photo was saved without RAW", Toast.LENGTH_SHORT).show(); return }
-        info.text = "Rendering ${r.name} from RAW…"
+        val base = name.substringBeforeLast('.')
+        if (d == null && !Originals.has(this, base)) {
+            Toast.makeText(this, "This photo has no RAW or kept original to re-render from", Toast.LENGTH_SHORT).show()
+            return
+        }
+        info.text = "Rendering ${r.name}…"
         worker.execute {
             try {
-                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                contentResolver.openInputStream(d.uri)?.use { BitmapFactory.decodeStream(it, null, o) }
-                var ss = 1
-                while (o.outWidth.toLong() * o.outHeight / (ss * ss) > 13_000_000L) ss *= 2
-                val raw = contentResolver.openInputStream(d.uri)?.use {
-                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = ss; inPreferredConfig = Bitmap.Config.ARGB_8888 })
+                val log = ShotLog(this).get(base)
+                var src: Bitmap? = null
+                var ori = ExifInterface.ORIENTATION_NORMAL
+                var from = "RAW"
+                // 1) the DNG, if this phone can decode RAW
+                if (d != null) {
+                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(d.uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+                    if (o.outWidth > 0) {
+                        var ss = 1
+                        while (o.outWidth.toLong() * o.outHeight / (ss * ss) > Pipeline.safePx) ss *= 2
+                        src = contentResolver.openInputStream(d.uri)?.use {
+                            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = ss; inPreferredConfig = Bitmap.Config.ARGB_8888 })
+                        }
+                        ori = log?.optInt("dngOri", -1)?.takeIf { it > 0 }
+                            ?: (contentResolver.openInputStream(d.uri)?.use { Pipeline.exifOrientation(it) } ?: ExifInterface.ORIENTATION_NORMAL)
+                    }
                 }
-                if (raw == null) {
-                    ui.post { info.text = "This phone can't open RAW here — open the DNG in Film Desk or Lightroom." }
+                // 2) otherwise the camera's untouched JPEG that Veyra kept
+                if (src == null) {
+                    val bytes = Originals.get(this, base)
+                    if (bytes != null) {
+                        src = Pipeline.decode(bytes)
+                        ori = Pipeline.exifOrientation(bytes)
+                        from = "original"
+                    }
+                }
+                val bmp = src
+                if (bmp == null) {
+                    ui.post { info.text = "Can't re-render on this phone — open the DNG in Film Desk or Lightroom." }
                     return@execute
                 }
-                val log = ShotLog(this).get(name.substringBeforeLast('.'))
-                val ori = log?.optInt("dngOri", -1)?.takeIf { it > 0 }
-                    ?: (contentResolver.openInputStream(d.uri)?.use { Pipeline.exifOrientation(it) } ?: ExifInterface.ORIENTATION_NORMAL)
                 val meta = ShotMeta(
                     r,
                     (log?.optDouble("cropK", 1.0) ?: 1.0).toFloat(),
@@ -225,12 +248,12 @@ class ViewerActivity : Activity() {
                     log?.optInt("focal", 0) ?: 0,
                     ori
                 )
-                val out = Pipeline.render(raw, Pipeline.degrees(ori), meta)
+                val out = Pipeline.render(bmp, Pipeline.degrees(ori), meta)
                 ui.post {
                     redone?.recycle()
                     redone = out; redoneRecipe = r; showingOriginal = false
                     image.setImageBitmap(out)
-                    info.text = "${r.name} · rendered from RAW · not saved yet"
+                    info.text = "${r.name} · rendered from $from · not saved yet"
                     compareBtn.visibility = View.VISIBLE; saveBtn.visibility = View.VISIBLE
                 }
             } catch (e: Throwable) {

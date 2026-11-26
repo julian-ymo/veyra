@@ -17,7 +17,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Keeps its children at a fixed aspect ratio (width / height), centred in the space it gets. */
-class AspectFrame(ctx: Context, private val aspect: Float) : FrameLayout(ctx) {
+class AspectFrame(ctx: Context, aspectInit: Float) : FrameLayout(ctx) {
+    var aspect: Float = aspectInit
+        set(v) { if (v > 0f && Math.abs(v - field) > 0.001f) { field = v; requestLayout() } }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)

@@ -49,6 +49,7 @@ class CameraController(ctx: Context, private val listener: Listener) {
         fun onCameraReady(lens: Lens, previewSize: Size)
         fun onCameraError(msg: String)
         fun onMeter(expNs: Long, iso: Int)
+        fun onLensFailed(lens: Lens)
     }
 
     private val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -157,7 +158,7 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 main.post { listener.onCameraReady(l, prev) }
             }
             override fun onConfigureFailed(ss: CameraCaptureSession) {
-                if (!retry()) fail("This lens could not start")
+                if (!retry()) lensFailed(l)
             }
         }
         try {
@@ -169,7 +170,7 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 val cfg = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, exec, stateCb)
                 if (usePhysical && Build.VERSION.SDK_INT >= 29) {
                     val ok = try { d.isSessionConfigurationSupported(cfg) } catch (e: Exception) { true }
-                    if (!ok) { if (!retry()) fail("This lens is locked by the phone maker"); return }
+                    if (!ok) { if (!retry()) lensFailed(l); return }
                 }
                 d.createCaptureSession(cfg)
             } else {
@@ -177,9 +178,11 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 d.createCaptureSession(surfaces, stateCb, handler)
             }
         } catch (e: Exception) {
-            if (!retry()) fail(e.message ?: "Session failed")
+            if (!retry()) lensFailed(l)
         }
     }
+
+    private fun lensFailed(l: Lens) { main.post { listener.onLensFailed(l) } }
 
     private fun fail(msg: String) { main.post { listener.onCameraError(msg) } }
 

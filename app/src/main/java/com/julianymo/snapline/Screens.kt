@@ -439,7 +439,24 @@ class MenuActivity : Activity() {
         addRow("Highlight warning (zebra)", onOff(prefs.b("zebra", true)), prefs.b("zebra", true)) { flip("zebra", true) }
         addRow("Grid", onOff(prefs.b("grid", true))) { flip("grid", true) }
         addRow("Focus peaking colour", Opt.PEAK_COLORS[prefs.i("peakCol", 0)]) { cycle("peakCol", 0, Opt.PEAK_COLORS.size) }
+        val vr = prefs.i("vfRot", 0)
+        addRow("Viewfinder rotation fix", if (vr == 0) "Off" else "${vr * 90}°", vr != 0) { cycle("vfRot", 0, 4) }
         addRow("Volume keys", if (prefs.b("volShutter", true)) "Shutter" else "Volume", prefs.b("volShutter", true)) { flip("volShutter", true) }
+
+        body.addView(label("Only use the rotation fix if the viewfinder looks sideways on your phone.", 11f, C.DIM2).apply { setPadding(0, dp(6), 0, 0) })
+
+        body.addView(sectionTitle("Storage"))
+        addRow("Keep originals for re-apply", onOff(prefs.b("keepOrig", true)) + " · ${Originals.count(this)} (${Originals.sizeMb(this)} MB)", prefs.b("keepOrig", true)) { flip("keepOrig", true) }
+        addRow("Clear kept originals", "Free space") {
+            AlertDialog.Builder(this).setTitle("Clear kept originals?")
+                .setMessage("Your photos stay. Older photos just can't be re-rendered with another recipe unless they have RAW.")
+                .setPositiveButton("Clear") { _, _ -> Originals.clear(this); render() }
+                .setNegativeButton("Cancel", null).show()
+        }
+        val locked = (prefs.s("blocked") ?: "").split(",").count { it.isNotBlank() }
+        if (locked > 0) addRow("Locked lenses", "$locked hidden · tap to re-check") {
+            prefs.setS("blocked", null); prefs.setB("lensesChanged", true); render()
+        }
 
         body.addView(sectionTitle("About"))
         addRow("Cameras on this phone", "${lenses.size} · " + lenses.joinToString(" · ") { "${it.eq}mm" }) {

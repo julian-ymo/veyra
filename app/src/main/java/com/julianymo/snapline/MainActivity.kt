@@ -135,7 +135,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         store = RecipeStore(this)
         log = ShotLog(this)
         cam = CameraController(this, this)
-        lenses = LensScanner.scan(this)
+        lenses = usableLenses()
         val stops = LensScanner.stops(lenses)
         focal = prefs.i("focal", LensScanner.mainEq)
         if (stops.none { it.first == focal }) focal = lenses.firstOrNull { it.name == "Main" }?.eq ?: stops.firstOrNull()?.first ?: 28
@@ -181,6 +181,14 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         super.onDestroy()
         cam.release()
         saver.shutdown()
+    }
+
+    private fun blocked(): Set<String> = (prefs.s("blocked") ?: "").split(",").filter { it.isNotBlank() }.toSet()
+
+    private fun usableLenses(): List<Lens> {
+        val all = LensScanner.scan(this)
+        val ok = all.filter { it.key !in blocked() }
+        return if (ok.isEmpty()) all else ok
     }
 
     private fun hasCam() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -521,6 +529,12 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         overlay.level = prefs.b("level", true)
         gl.zebra = prefs.b("zebra", true)
         gl.peakCol = Opt.PEAK_RGB[prefs.i("peakCol", 0).coerceIn(0, 3)]
+        gl.rotFix = prefs.i("vfRot", 0).coerceIn(0, 3)
+        if (prefs.b("lensesChanged", false)) {
+            prefs.setB("lensesChanged", false)
+            lenses = usableLenses()
+            ruler.stops = LensScanner.stops(lenses)
+        }
     }
 
     // ───────────────────────── frame / lenses ─────────────────────────
@@ -826,6 +840,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             val out = Pipeline.render(bmp, Pipeline.degrees(Pipeline.exifOrientation(jpeg)), m)
             Pipeline.saveJpeg(this, out, name, jpeg, m, q)
             log.put(name, m)
+            if (prefs.b("keepOrig", true)) Originals.save(this, name, jpeg)
             val th = Pipeline.thumb(out)
             out.recycle()
             ui.post { busy = false; thumb.setImageBitmap(th); status(if (dngOk) "Saved JPG + DNG" else "Saved", 1200) }
@@ -1000,10 +1015,28 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     override fun onCameraReady(lens: Lens, previewSize: Size) {
         gl.bufW = previewSize.width
         gl.bufH = previewSize.height
+        // Match the viewfinder to the real stream shape so nothing is stretched.
+        val sideways = (lens.sensorOrientation % 180 != 0) != (gl.rotFix % 2 == 1)
+        vf.aspect = if (sideways) previewSize.height.toFloat() / previewSize.width
+            else previewSize.width.toFloat() / previewSize.height
         refreshAll()
     }
 
     override fun onCameraError(msg: String) { status(msg, 3500) }
+
+    /** The phone wouldn't let us open this lens at all: hide it and go back to the main camera. */
+    override fun onLensFailed(lens: Lens) {
+        val main = lenses.firstOrNull { it.name == "Main" }
+        if (main == null || lens.key == main.key || lenses.size <= 1) {
+            status("This camera could not start", 3500)
+            return
+        }
+        prefs.setS("blocked", (blocked() + lens.key).joinToString(","))
+        lenses = lenses.filter { it.key != lens.key }
+        ruler.stops = LensScanner.stops(lenses)
+        status("${lens.name} (${lens.eq}mm) is locked by the phone maker · using Main", 4000)
+        setFocal(main.eq)
+    }
 
     private fun status(msg: String, ms: Long) {
         statusTv.text = msg

@@ -27,6 +27,8 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     @Volatile var peakCol = floatArrayOf(0.23f, 0.89f, 0.48f)
     @Volatile var bufW = 1440
     @Volatile var bufH = 1080
+    /** Extra quarter-turns for phones whose camera reports the preview sideways (0..3). */
+    @Volatile var rotFix = 0
 
     private var st: SurfaceTexture? = null
     private var oes = 0
@@ -150,6 +152,9 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         GLES20.glUniform1i(GLES20.glGetUniformLocation(prog, "uLut"), 1)
 
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(prog, "uTexM"), 1, false, tm, 0)
+        val a = Math.toRadians(rotFix * 90.0)
+        val c = Math.cos(a).toFloat(); val sn = Math.sin(a).toFloat()
+        GLES20.glUniformMatrix2fv(GLES20.glGetUniformLocation(prog, "uRot"), 1, false, floatArrayOf(c, sn, -sn, c), 0)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uN"), lutN.toFloat())
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uUseLut"), if (hasLut && full) 1f else 0f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uShade"), if (full) shade else 0f)
@@ -194,10 +199,12 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
 attribute vec2 aPos;
 attribute vec2 aTex;
 uniform mat4 uTexM;
+uniform mat2 uRot;
 varying vec2 vTex;
 void main() {
   gl_Position = vec4(aPos, 0.0, 1.0);
-  vTex = (uTexM * vec4(aTex, 0.0, 1.0)).xy;
+  vec2 t = uRot * (aTex - 0.5) + 0.5;
+  vTex = (uTexM * vec4(t, 0.0, 1.0)).xy;
 }
 """
         private const val FS = """#extension GL_OES_EGL_image_external : require
