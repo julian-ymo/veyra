@@ -127,8 +127,8 @@ object Pipeline {
             }
             e.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
             e.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, meta.focal.toString())
-            e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Snapline recipe: ${meta.recipe.name}")
-            e.setAttribute(ExifInterface.TAG_SOFTWARE, "Snapline")
+            e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Veyra recipe: ${meta.recipe.name}")
+            e.setAttribute(ExifInterface.TAG_SOFTWARE, "Veyra")
             e.setAttribute(ExifInterface.TAG_USER_COMMENT, meta.recipe.shareCode())
             e.saveAttributes()
         } catch (ex: Exception) { }
@@ -143,9 +143,9 @@ object Pipeline {
     }
 }
 
-/** Saves into DCIM/Snapline through MediaStore, on every Android version. */
+/** Saves into DCIM/Veyra through MediaStore, on every Android version. */
 object Store {
-    const val DIR = "Snapline"
+    const val DIR = "Veyra"
 
     data class Item(val uri: Uri, val id: Long, val name: String, val mime: String, val date: Long)
 

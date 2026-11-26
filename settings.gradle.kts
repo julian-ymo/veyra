@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Snapline"
+rootProject.name = "Veyra"
 include(":app")

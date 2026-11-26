@@ -29,7 +29,7 @@ class SetupActivity : Activity() {
         super.onCreate(savedInstanceState)
         val body = screen("Your phone's cameras")
         val lenses = LensScanner.scan(this)
-        body.addView(label("SNAPLINE", 12f, C.AMBER, mono = true, bold = true).apply { letterSpacing = 0.1f })
+        body.addView(label("VEYRA", 12f, C.AMBER, mono = true, bold = true).apply { letterSpacing = 0.1f })
         body.addView(label("We checked every lens and feature so the app can use them all at full quality.", 13f, C.DIM).apply { setPadding(0, dp(6), 0, 0) })
         body.addView(sectionTitle("Found ${lenses.size} camera" + if (lenses.size == 1) "" else "s"))
         for (l in lenses) {
@@ -169,28 +169,29 @@ class RecipesActivity : Activity() {
 
     private fun share(r: Recipe) {
         val code = r.shareCode()
-        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Snapline recipe", code))
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Veyra recipe", code))
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, "Snapline recipe \"${r.name}\"\n$code")
+            putExtra(Intent.EXTRA_TEXT, "Veyra recipe \"${r.name}\"\n$code")
         }, "Share recipe"))
     }
 
     private fun importDialog() {
         val input = EditText(this).apply {
-            hint = "Paste a SNAPLINE: recipe code"
+            hint = "Paste a VEYRA: recipe code"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setTextColor(C.TEXT)
         }
         val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
         val txt = clip?.getItemAt(0)?.text?.toString()
-        if (txt != null && txt.contains("SNAPLINE:")) input.setText(txt.substring(txt.indexOf("SNAPLINE:")).trim())
+        val tag = listOf("VEYRA:", "SNAPLINE:").firstOrNull { txt?.contains(it) == true }
+        if (txt != null && tag != null) input.setText(txt.substring(txt.indexOf(tag)).trim())
         AlertDialog.Builder(this)
             .setTitle("Import recipe")
             .setView(input)
             .setPositiveButton("Import") { _, _ ->
                 val r = Recipe.fromCode(input.text.toString())
-                if (r == null) Toast.makeText(this, "That code isn't a Snapline recipe", Toast.LENGTH_SHORT).show()
+                if (r == null) Toast.makeText(this, "That code isn't a Veyra recipe", Toast.LENGTH_SHORT).show()
                 else { store.upsert(r); render(); Toast.makeText(this, "Added ${r.name}", Toast.LENGTH_SHORT).show() }
             }
             .setNegativeButton("Cancel", null)
@@ -216,7 +217,7 @@ class RecipeEditActivity : Activity() {
         r = store.byId(id)?.copy() ?: Recipe(Recipe.newId(), "My recipe", base = 7)
         val shareBtn = pill("Share", false, mono = false) {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Snapline recipe \"${r.name}\"\n${r.shareCode()}")
+                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Veyra recipe \"${r.name}\"\n${r.shareCode()}")
             }, "Share recipe"))
         }
         body = screen(if (id == null) "New recipe" else "Edit recipe", shareBtn)

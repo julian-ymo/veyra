@@ -1,4 +1,4 @@
-# Snapline
+# Veyra
 
 A street-photography camera for Android, inspired by the way Ricoh GR cameras work, with **recipes**.
 
@@ -12,7 +12,7 @@ A street-photography camera for Android, inspired by the way Ricoh GR cameras wo
 - **Shooting aids:** aspect ratios 3:2 / 4:3 / 1:1 / 16:9, a frame-rotate button, an electronic level, a highlight warning (zebra), a grid, and the volume keys as a shutter.
 - **First launch:** a screen shows which cameras and features this phone supports.
 
-Photos are saved to `DCIM/Snapline`.
+Photos are saved to `DCIM/Veyra`.
 
 ## Build
 

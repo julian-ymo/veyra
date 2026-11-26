@@ -63,7 +63,7 @@ class GalleryActivity : Activity() {
         val all = Store.list(this)
         val names = all.map { it.name }.toSet()
         val photos = all.filter { it.mime == "image/jpeg" }
-        body.addView(label("${photos.size} photos · DCIM/Snapline", 12f, C.DIM, mono = true).apply { setPadding(0, 0, 0, dp(10)) })
+        body.addView(label("${photos.size} photos · DCIM/Veyra", 12f, C.DIM, mono = true).apply { setPadding(0, 0, 0, dp(10)) })
         if (photos.isEmpty()) {
             body.addView(label("No photos yet. Take one with the shutter button.", 14f, C.DIM2).apply { setPadding(0, dp(40), 0, 0); gravity = Gravity.CENTER })
             return
@@ -192,7 +192,7 @@ class ViewerActivity : Activity() {
             e.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0).takeIf { it > 0 }?.let { parts.add(String.format(Locale.US, "F%.1f", it)) }
             e.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0).takeIf { it > 0 }?.let { parts.add(MainActivity.shutterName((it * 1e9).toLong())) }
             e.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)?.let { parts.add("ISO $it") }
-            val desc = e.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION)?.removePrefix("Snapline recipe: ")
+            val desc = e.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION)?.removePrefix("Veyra recipe: ")
             parts.joinToString("  ·  ") + if (desc != null) "\n$desc" else ""
         } ?: ""
     } catch (e: Exception) { "" }

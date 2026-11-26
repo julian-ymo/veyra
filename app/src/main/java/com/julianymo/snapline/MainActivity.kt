@@ -767,7 +767,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         Pipeline.exifFromDegrees(jpegOri())
     )
 
-    private fun newName() = "SNP_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+    private fun newName() = "VRA_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
 
     private fun quality() = if (prefs.i("quality", 0) == 1) 100 else 95
 
@@ -809,7 +809,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
                 if (ch != null && res != null) {
                     val dc = DngCreator(ch, res)
                     dc.setOrientation(m.dngOrientation)
-                    dc.setDescription("Snapline · " + m.recipe.name)
+                    dc.setDescription("Veyra · " + m.recipe.name)
                     dngOk = Store.insert(this, "$name.dng", "image/x-adobe-dng") { os -> dc.writeImage(os, raw) } != null
                     dc.close()
                 }

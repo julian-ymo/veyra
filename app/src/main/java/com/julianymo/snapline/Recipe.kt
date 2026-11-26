@@ -43,7 +43,7 @@ data class Recipe(
 
     fun shareCode(): String {
         val o = toJson(); o.remove("id")
-        return "SNAPLINE:" + Base64.encodeToString(o.toString().toByteArray(), Base64.NO_WRAP)
+        return "VEYRA:" + Base64.encodeToString(o.toString().toByteArray(), Base64.NO_WRAP)
     }
 
     companion object {
@@ -56,7 +56,7 @@ data class Recipe(
         fun newId() = "r" + System.currentTimeMillis().toString(36) + (Math.random() * 1000).toInt()
 
         fun fromCode(code: String): Recipe? = try {
-            val raw = code.trim().removePrefix("SNAPLINE:")
+            val raw = code.trim().removePrefix("SNAPLINE:").removePrefix("VEYRA:")
             val o = JSONObject(String(Base64.decode(raw, Base64.DEFAULT)))
             fromJson(o).also { it.id = newId() }
         } catch (e: Exception) { null }

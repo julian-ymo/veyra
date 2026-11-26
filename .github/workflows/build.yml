@@ -30,16 +30,16 @@ jobs:
           gradle assembleRelease --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Snapline-v1.0.${{ github.run_number }}.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Veyra-v1.0.${{ github.run_number }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Snapline-apk
-          path: Snapline-*.apk
+          name: Veyra-apk
+          path: Veyra-*.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Snapline v1.0.${{ github.run_number }}
-          files: Snapline-*.apk
+          name: Veyra v1.0.${{ github.run_number }}
+          files: Veyra-*.apk
