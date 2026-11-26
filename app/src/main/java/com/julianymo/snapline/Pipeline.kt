@@ -1,0 +1,294 @@
+package com.julianymo.snapline
+
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import kotlin.math.max
+import kotlin.math.min
+
+/** Everything needed to turn a capture into the final photo. */
+data class ShotMeta(
+    val recipe: Recipe,
+    val cropK: Float,      // 1 = full lens, <1 = 28/35/50 crop
+    val ratio: Int,        // index into Opt.RATIOS
+    val flip: Boolean,     // frame turned 90°
+    val focal: Int,        // equivalent focal length of the result
+    val dngOrientation: Int,
+)
+
+object Pipeline {
+    fun exifOrientation(bytes: ByteArray): Int = try {
+        ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (e: Exception) { ExifInterface.ORIENTATION_NORMAL }
+
+    fun exifOrientation(input: InputStream): Int = try {
+        ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (e: Exception) { ExifInterface.ORIENTATION_NORMAL }
+
+    fun degrees(o: Int) = when (o) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270
+        else -> 0
+    }
+
+    fun exifFromDegrees(d: Int) = when ((d % 360 + 360) % 360) {
+        90 -> ExifInterface.ORIENTATION_ROTATE_90
+        180 -> ExifInterface.ORIENTATION_ROTATE_180
+        270 -> ExifInterface.ORIENTATION_ROTATE_270
+        else -> ExifInterface.ORIENTATION_NORMAL
+    }
+
+    fun decode(bytes: ByteArray, maxPx: Long = 26_000_000L): Bitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        var ss = 1
+        while (o.outWidth.toLong() * o.outHeight / (ss * ss) > maxPx) ss *= 2
+        return try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+                inSampleSize = ss; inPreferredConfig = Bitmap.Config.ARGB_8888
+            })
+        } catch (e: OutOfMemoryError) { null }
+    }
+
+    /** Crop rectangle for the ratio, frame orientation and 28/35/50 crop. */
+    fun cropRect(w: Int, h: Int, ratio: Int, flip: Boolean, k: Float): Rect {
+        val r = Opt.RATIOS[ratio.coerceIn(0, Opt.RATIOS.size - 1)]
+        val long = max(r[0], r[1]).toFloat()
+        val short = min(r[0], r[1]).toFloat()
+        var land = w >= h
+        if (flip) land = !land
+        val aspect = if (land) long / short else short / long
+        var cw = w.toFloat()
+        var ch = cw / aspect
+        if (ch > h) { ch = h.toFloat(); cw = ch * aspect }
+        cw *= k; ch *= k
+        val x = ((w - cw) / 2f).toInt()
+        val y = ((h - ch) / 2f).toInt()
+        return Rect(x, y, x + cw.toInt(), y + ch.toInt())
+    }
+
+    /** Rotate, crop and apply the recipe. Recycles src. */
+    fun render(src: Bitmap, rotDeg: Int, meta: ShotMeta): Bitmap {
+        val rot = (rotDeg % 360 + 360) % 360
+        val rw = if (rot % 180 == 0) src.width else src.height
+        val rh = if (rot % 180 == 0) src.height else src.width
+        val cr = cropRect(rw, rh, meta.ratio, meta.flip, meta.cropK)
+        val out = Bitmap.createBitmap(max(1, cr.width()), max(1, cr.height()), Bitmap.Config.ARGB_8888)
+        val m = Matrix()
+        m.postRotate(rot.toFloat())
+        when (rot) {
+            90 -> m.postTranslate(src.height.toFloat(), 0f)
+            180 -> m.postTranslate(src.width.toFloat(), src.height.toFloat())
+            270 -> m.postTranslate(0f, src.width.toFloat())
+        }
+        m.postTranslate(-cr.left.toFloat(), -cr.top.toFloat())
+        Canvas(out).drawBitmap(src, m, Paint(Paint.FILTER_BITMAP_FLAG))
+        src.recycle()
+        Processor.apply(out, meta.recipe, Lut.build(meta.recipe))
+        return out
+    }
+
+    private val COPY_TAGS = arrayOf(
+        ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL,
+        ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_EXPOSURE_BIAS_VALUE, ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_FLASH, ExifInterface.TAG_APERTURE_VALUE, ExifInterface.TAG_SHUTTER_SPEED_VALUE,
+        ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
+    )
+
+    fun saveJpeg(ctx: Context, bmp: Bitmap, name: String, exifFrom: ByteArray?, meta: ShotMeta, quality: Int): Uri? {
+        val tmp = File(ctx.cacheDir, "$name.jpg")
+        FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.JPEG, quality, it) }
+        try {
+            val e = ExifInterface(tmp.absolutePath)
+            if (exifFrom != null) {
+                val s = ExifInterface(ByteArrayInputStream(exifFrom))
+                for (t in COPY_TAGS) s.getAttribute(t)?.let { e.setAttribute(t, it) }
+            }
+            e.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            e.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, meta.focal.toString())
+            e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Snapline recipe: ${meta.recipe.name}")
+            e.setAttribute(ExifInterface.TAG_SOFTWARE, "Snapline")
+            e.setAttribute(ExifInterface.TAG_USER_COMMENT, meta.recipe.shareCode())
+            e.saveAttributes()
+        } catch (ex: Exception) { }
+        val uri = Store.insert(ctx, "$name.jpg", "image/jpeg") { os -> FileInputStream(tmp).use { it.copyTo(os) } }
+        tmp.delete()
+        return uri
+    }
+
+    fun thumb(bmp: Bitmap, size: Int = 160): Bitmap {
+        val s = size.toFloat() / max(bmp.width, bmp.height)
+        return Bitmap.createScaledBitmap(bmp, max(1, (bmp.width * s).toInt()), max(1, (bmp.height * s).toInt()), true)
+    }
+}
+
+/** Saves into DCIM/Snapline through MediaStore, on every Android version. */
+object Store {
+    const val DIR = "Snapline"
+
+    data class Item(val uri: Uri, val id: Long, val name: String, val mime: String, val date: Long)
+
+    fun insert(ctx: Context, name: String, mime: String, write: (OutputStream) -> Unit): Uri? {
+        val cr = ctx.contentResolver
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val v = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/" + DIR)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return null
+                cr.openOutputStream(uri)?.use { write(it) }
+                v.clear()
+                v.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                cr.update(uri, v, null, null)
+                uri
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), DIR)
+                dir.mkdirs()
+                val f = File(dir, name)
+                FileOutputStream(f).use { write(it) }
+                val v = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DATA, f.absolutePath)
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.DATE_ADDED, System.currentTimeMillis() / 1000)
+                }
+                cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)
+            }
+        } catch (e: Exception) { null }
+    }
+
+    fun list(ctx: Context): List<Item> {
+        val out = mutableListOf<Item>()
+        val proj = arrayOf(
+            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATE_ADDED
+        )
+        val sel: String
+        val args: Array<String>
+        if (Build.VERSION.SDK_INT >= 29) {
+            sel = MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?"
+            args = arrayOf(Environment.DIRECTORY_DCIM + "/" + DIR + "%")
+        } else {
+            sel = MediaStore.MediaColumns.DATA + " LIKE ?"
+            args = arrayOf("%/" + Environment.DIRECTORY_DCIM + "/" + DIR + "/%")
+        }
+        try {
+            ctx.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, sel, args,
+                MediaStore.MediaColumns.DATE_ADDED + " DESC"
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    out.add(Item(
+                        ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id),
+                        id, c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3)
+                    ))
+                }
+            }
+        } catch (e: Exception) { }
+        return out
+    }
+}
+
+/** Blends many frames into one: average (ND, multi-exposure) or lighten (interval composite). */
+class Stacker {
+    var w = 0; var h = 0; var rot = 0; var count = 0
+    var firstJpeg: ByteArray? = null
+    private var sum: ShortArray? = null
+    private var mx: IntArray? = null
+
+    private fun start(b: Bitmap, jpeg: ByteArray): Boolean {
+        if (count == 0) {
+            w = b.width; h = b.height
+            rot = Pipeline.degrees(Pipeline.exifOrientation(jpeg))
+            firstJpeg = jpeg
+        }
+        return b.width == w && b.height == h
+    }
+
+    fun addAverage(jpeg: ByteArray) {
+        val b = Pipeline.decode(jpeg, 13_000_000L) ?: return
+        if (!start(b, jpeg)) { b.recycle(); return }
+        if (sum == null) sum = ShortArray(w * h * 3)
+        val s = sum!!
+        val row = IntArray(w)
+        for (y in 0 until h) {
+            b.getPixels(row, 0, w, 0, y, w, 1)
+            var k = y * w * 3
+            for (x in 0 until w) {
+                val c = row[x]
+                s[k] = (s[k] + ((c shr 16) and 255)).toShort()
+                s[k + 1] = (s[k + 1] + ((c shr 8) and 255)).toShort()
+                s[k + 2] = (s[k + 2] + (c and 255)).toShort()
+                k += 3
+            }
+        }
+        b.recycle()
+        count++
+    }
+
+    fun addLighten(jpeg: ByteArray) {
+        val b = Pipeline.decode(jpeg, 13_000_000L) ?: return
+        if (!start(b, jpeg)) { b.recycle(); return }
+        if (mx == null) mx = IntArray(w * h)
+        val m = mx!!
+        val row = IntArray(w)
+        for (y in 0 until h) {
+            b.getPixels(row, 0, w, 0, y, w, 1)
+            val o = y * w
+            for (x in 0 until w) {
+                val c = row[x]; val p = m[o + x]
+                val r = max((c shr 16) and 255, (p shr 16) and 255)
+                val g = max((c shr 8) and 255, (p shr 8) and 255)
+                val bl = max(c and 255, p and 255)
+                m[o + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+            }
+        }
+        b.recycle()
+        count++
+    }
+
+    fun result(step: Int = 1): Bitmap? {
+        if (count == 0) return null
+        val ow = w / step; val oh = h / step
+        val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
+        val row = IntArray(ow)
+        val s = sum; val m = mx
+        for (y in 0 until oh) {
+            for (x in 0 until ow) {
+                val sx = x * step; val sy = y * step
+                row[x] = if (s != null) {
+                    val k = (sy * w + sx) * 3
+                    (0xFF shl 24) or ((s[k] / count) shl 16) or ((s[k + 1] / count) shl 8) or (s[k + 2] / count)
+                } else m!![sy * w + sx]
+            }
+            out.setPixels(row, 0, ow, 0, y, ow, 1)
+        }
+        return out
+    }
+}
