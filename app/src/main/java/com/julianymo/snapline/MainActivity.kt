@@ -510,7 +510,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             setOnClickListener { toggleStrip() }
             setOnLongClickListener { startActivity(Intent(this@MainActivity, RecipesActivity::class.java)); true }
         }
-        rotatables.addAll(listOf(thumb, recipeBtn, focalTv, focusBox))
+        rotatables.addAll(listOf(thumb, recipeBtn, statusTv))
         bottom.addView(thumb, lp(dp(52), dp(52)))
         bottom.addView(spacer())
         bottom.addView(shutter, lp(dp(78), dp(78)))
@@ -598,6 +598,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         for (l in lenses) {
             val p = pill(l.zoom, l.key == cur?.key) { setFocal(l.eq) }
             p.contentDescription = "${l.name} camera, ${l.eq}mm"
+            p.rotation = rotTarget()
             lensRow.addView(p); p.margin(this, l = 3, r = 3)
         }
         val fmNames = arrayOf("Snap", "AF", "MF")
@@ -608,6 +609,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             contentDescription = "Focus mode"
             setOnClickListener { cycleFocusMode() }
         }
+        fm.rotation = rotTarget()
         if (!auto) { lensRow.addView(fm); fm.margin(this, l = 6) }
     }
 
@@ -768,9 +770,9 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private fun updateFrame() {
         val w = overlay.width; val h = overlay.height
         if (w == 0 || h == 0) return
-        val land = deviceDeg == 90 || deviceDeg == 270
-        val flip = land
-        val r = Pipeline.cropRect(w, h, prefs.i("ratio", 0), flip, cropK())
+        // The viewfinder is fixed to the phone, so a landscape photo (phone turned) fills the same
+        // screen area as a portrait one; only the labels turn. So the frame never flips here.
+        val r = Pipeline.cropRect(w, h, prefs.i("ratio", 0), false, cropK())
         overlay.frame = RectF(r)
         overlay.invalidate()
     }
@@ -784,10 +786,50 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         refreshTop(); refreshLensRow(); refreshFocus(); updateFrame()
     }
 
+    private fun rotTarget(): Float = when (deviceDeg) { 90 -> -90f; 180 -> 180f; 270 -> 90f; else -> 0f }
+
     private fun onDeviceRotated() {
-        val target = if (deviceDeg == 270) 90f else -deviceDeg.toFloat()
+        val target = rotTarget()
         for (v in rotatables) v.animate().rotation(target).setDuration(250).start()
+        placeOverlays()
+        refreshLensRow()
         updateFrame()
+    }
+
+    /** Screen gravity for a corner as the user sees it (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right). */
+    private fun cornerGravity(corner: Int): Int {
+        val T = Gravity.TOP; val B = Gravity.BOTTOM; val S = Gravity.START; val E = Gravity.END
+        val map = when (deviceDeg) {
+            90 -> intArrayOf(B or S, T or S, B or E, T or E)
+            270 -> intArrayOf(T or E, B or E, T or S, B or S)
+            180 -> intArrayOf(B or E, B or S, T or E, T or S)
+            else -> intArrayOf(T or S, T or E, B or S, B or E)
+        }
+        return map[corner]
+    }
+
+    /** Keep the viewfinder labels upright and in the right corners, like the phone's own camera. */
+    private fun placeOverlays() {
+        val m = dp(10)
+        for ((v, corner) in listOf(recipeChip to 0, focalTv to 1, focusBox to 2, histView to 3)) {
+            val g = cornerGravity(corner)
+            val lp = v.layoutParams as? FrameLayout.LayoutParams ?: continue
+            lp.gravity = g
+            lp.setMargins(m, m, m, m)
+            v.layoutParams = lp
+            val rot = rotTarget()
+            v.rotation = rot
+            v.post {
+                val w = v.width.toFloat(); val h = v.height.toFloat()
+                if (rot == 90f || rot == -90f) {
+                    val atStart = (g and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) == Gravity.START
+                    val atTop = (g and Gravity.VERTICAL_GRAVITY_MASK) == Gravity.TOP
+                    v.translationX = if (atStart) (h - w) / 2f else (w - h) / 2f
+                    v.translationY = if (atTop) (w - h) / 2f else (h - w) / 2f
+                } else { v.translationX = 0f; v.translationY = 0f }
+            }
+        }
+        suggestChip.visibility = if (deviceDeg != 0) View.GONE else suggestChip.visibility
     }
 
     private fun cycleRatio() {
