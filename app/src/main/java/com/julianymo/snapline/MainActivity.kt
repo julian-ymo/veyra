@@ -90,6 +90,17 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private lateinit var dialRow: LinearLayout
     private lateinit var lensRow: LinearLayout
     private lateinit var amRow: LinearLayout
+    private lateinit var rootL: LinearLayout
+    private lateinit var topBar: LinearLayout
+    private lateinit var topSpacer: View
+    private lateinit var menuBtn: TextView
+    private lateinit var holderV: FrameLayout
+    private lateinit var rrRow: LinearLayout
+    private lateinit var dialHolderV: FrameLayout
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var bSp1: View
+    private lateinit var bSp2: View
+    private var isHoriz = false
     private lateinit var drivePanel: LinearLayout
     private val auto get() = prefs.b("auto", true)
     private var lastVals = arrayOf("", "", "", "")
@@ -211,7 +222,8 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private fun fitViewfinder() {
         val lens = cam.lens ?: return
         val p = lastPreview ?: return
-        gl.rotFix = rotFor(lens)
+        // The camera picture is drawn for the phone held upright; when the screen turns, turn it back.
+        gl.rotFix = (rotFor(lens) + displayIdx()) % 4
         val sideways = (lens.sensorOrientation % 180 != 0) != (gl.rotFix % 2 == 1)
         vf.aspect = if (sideways) p.height.toFloat() / p.width else p.width.toFloat() / p.height
     }
@@ -331,25 +343,29 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
     private fun buildUi() {
         val root = vbox().apply { setBackgroundColor(Color.BLACK) }
+        rootL = root
 
         // top bar
         val top = hbox().apply { setPadding(dp(10), dp(8), dp(8), dp(6)) }
+        topBar = top
         modeBtn = smallBtn("Av") { cycleMode() }.apply {
             background = roundBg(C.TEXT, dp(6).toFloat()); setTextColor(C.BG)
         }
         fileTv = label("JPG", 11f, C.DIM, mono = true).apply { setPadding(dp(8), 0, dp(4), 0) }
         ratioBtn = smallBtn("3:2") { cycleRatio() }
         ndBtn = smallBtn("ND") { cycleNd() }
-        val menuBtn = smallBtn("☰") { startActivity(Intent(this, MenuActivity::class.java)) }.apply { contentDescription = "Camera menu" }
+        menuBtn = smallBtn("☰") { startActivity(Intent(this, MenuActivity::class.java)) }.apply { contentDescription = "Camera menu" }
         top.addView(modeBtn)
         top.addView(fileTv)
         top.addView(ratioBtn)
-        top.addView(spacer())
+        topSpacer = spacer()
+        top.addView(topSpacer)
         for (v in listOf(ndBtn, menuBtn)) { top.addView(v); v.margin(this, l = 6) }
         root.addView(top, lp(MATCH, WRAP))
 
         // viewfinder
         val holder = FrameLayout(this)
+        holderV = holder
         vf = AspectFrame(this, 3f / 4f)
         gl = GlPreview(this)
         gl.onTexture = { tex -> st = tex; openCamera() }
@@ -455,6 +471,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
         // exposure readouts
         val rr = hbox().apply { gravity = Gravity.CENTER; setPadding(dp(6), dp(4), dp(6), 0) }
+        rrRow = rr
         for (i in 0..3) {
             val t = label("", 16f, C.TEXT, mono = true).apply {
                 gravity = Gravity.CENTER; minHeight = dp(46)
@@ -464,10 +481,10 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             rotatables.add(t)
             rr.addView(t, lp(0, WRAP, 1f))
         }
-        controls.addView(rr, lp(MATCH, WRAP))
 
         // ruler / dial
         val dialHolder = FrameLayout(this)
+        dialHolderV = dialHolder
         ruler = RulerView(this).apply {
             stops = LensScanner.stops(lenses); current = focal
             onPick = { setFocal(it) }
@@ -481,15 +498,13 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             visibility = View.GONE
         }
         dialHolder.addView(dialScroll, FrameLayout.LayoutParams(MATCH, MATCH))
-        controls.addView(dialHolder, lp(MATCH, dp(50)))
 
         lensRow = hbox().apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(2)) }
-        controls.addView(lensRow, lp(MATCH, WRAP))
         amRow = hbox().apply { gravity = Gravity.CENTER; setPadding(dp(16), dp(6), dp(16), dp(2)) }
-        controls.addView(amRow, lp(MATCH, WRAP))
 
         // shutter row
         val bottom = hbox().apply { setPadding(dp(30), dp(6), dp(30), dp(14)) }
+        bottomBar = bottom
         thumb = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = roundBg(0xFF3A3F44.toInt(), dp(8).toFloat(), dp(1), 0xFF555555.toInt())
@@ -511,24 +526,20 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             setOnLongClickListener { startActivity(Intent(this@MainActivity, RecipesActivity::class.java)); true }
         }
         rotatables.addAll(listOf(thumb, recipeBtn, statusTv))
+        bSp1 = spacer(); bSp2 = spacer()
         bottom.addView(thumb, lp(dp(52), dp(52)))
-        bottom.addView(spacer())
+        bottom.addView(bSp1)
         bottom.addView(shutter, lp(dp(78), dp(78)))
-        bottom.addView(spacer())
+        bottom.addView(bSp2)
         bottom.addView(recipeBtn, lp(dp(52), dp(52)))
-        controls.addView(bottom, lp(MATCH, WRAP))
 
-        // Tablets and unfolded foldables (any brand): viewfinder on the left, controls on the right.
-        if (resources.configuration.smallestScreenWidthDp >= 600) {
-            val body = hbox()
-            body.addView(holder, lp(0, MATCH, 1f))
-            body.addView(controls, lp(dp(400), MATCH))
-            root.addView(body, lp(MATCH, 0, 1f))
-        } else {
-            root.addView(holder, lp(MATCH, 0, 1f))
-            root.addView(controls, lp(MATCH, WRAP))
-        }
+        // Same order in both layouts (top bar, viewfinder, controls, shutter); only the direction changes,
+        // so the live viewfinder is never detached when the phone turns.
+        root.addView(holder, lp(MATCH, 0, 1f))
+        root.addView(controls, lp(MATCH, WRAP))
+        root.addView(bottom, lp(MATCH, WRAP))
         setContentView(root)
+        applyLayout()
     }
 
     private fun refreshAll() {
@@ -613,9 +624,64 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         if (!auto) { lensRow.addView(fm); fm.margin(this, l = 6) }
     }
 
+    /** Portrait: top bar, viewfinder, controls, shutter row (top to bottom).
+     *  Landscape (or tablets / unfolded foldables): the same pieces left to right, like the phone's own camera. */
+    private fun applyLayout() {
+        val cfg = resources.configuration
+        val horiz = cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || cfg.smallestScreenWidthDp >= 600
+        isHoriz = horiz
+        rootL.orientation = if (horiz) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+
+        topBar.orientation = if (horiz) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        topBar.gravity = if (horiz) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
+        topBar.layoutParams = if (horiz) lp(dp(66), MATCH) else lp(MATCH, WRAP)
+        if (horiz) topBar.setPadding(dp(8), dp(14), dp(8), dp(14)) else topBar.setPadding(dp(10), dp(8), dp(8), dp(6))
+        topSpacer.layoutParams = if (horiz) lp(1, 0, 1f) else lp(0, 1, 1f)
+        fileTv.gravity = Gravity.CENTER
+        for (v in listOf(fileTv, ratioBtn, ndBtn, menuBtn)) {
+            if (horiz) v.margin(this, t = 8) else v.margin(this, l = if (v === fileTv || v === ratioBtn) 0 else 6)
+        }
+
+        holderV.layoutParams = if (horiz) lp(0, MATCH, 1f) else lp(MATCH, 0, 1f)
+
+        controls.removeAllViews()
+        val order = if (horiz) listOf(amRow, rrRow, dialHolderV, lensRow) else listOf(rrRow, dialHolderV, lensRow, amRow)
+        for (v in order) controls.addView(v, if (v === dialHolderV) lp(MATCH, dp(50)) else lp(MATCH, WRAP))
+        controls.layoutParams = if (horiz) lp(dp(if (cfg.smallestScreenWidthDp >= 600) 380 else 264), MATCH) else lp(MATCH, WRAP)
+        if (horiz) controls.setPadding(dp(6), 0, dp(4), 0) else controls.setPadding(0, 0, 0, 0)
+
+        bottomBar.orientation = if (horiz) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        bottomBar.gravity = Gravity.CENTER
+        bottomBar.layoutParams = if (horiz) lp(dp(96), MATCH) else lp(MATCH, WRAP)
+        if (horiz) bottomBar.setPadding(dp(6), dp(22), dp(14), dp(22)) else bottomBar.setPadding(dp(30), dp(6), dp(30), dp(14))
+        bSp1.layoutParams = if (horiz) lp(1, 0, 1f) else lp(0, 1, 1f)
+        bSp2.layoutParams = if (horiz) lp(1, 0, 1f) else lp(0, 1, 1f)
+
+        for (t in reads) t?.textSize = if (horiz) 14f else 16f
+        refreshAmRow()
+    }
+
+    /** How far the screen itself is turned (0..3 quarter turns), when the phone rotates the display. */
+    @Suppress("DEPRECATION")
+    private fun displayIdx(): Int = try {
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.rotation
+    } catch (e: Exception) { 0 }
+
+    /** Phone turn that the screen hasn't already followed: labels only need to turn by this much. */
+    private fun effDeg(): Int = (deviceDeg - (360 - displayIdx() * 90) % 360 + 360) % 360
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyLayout()
+        fitViewfinder()
+        onDeviceRotated()
+    }
+
     /** AUTO | MANUAL switch and the Drive button. */
     private fun refreshAmRow() {
         amRow.removeAllViews()
+        amRow.orientation = if (isHoriz) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        if (isHoriz) amRow.setPadding(dp(6), dp(4), dp(6), dp(6)) else amRow.setPadding(dp(16), dp(6), dp(16), dp(2))
         val seg = hbox().apply {
             background = roundBg(C.CARD, dp(20).toFloat(), dp(1), 0xFF2C2C2E.toInt())
             setPadding(dp(3), dp(3), dp(3), dp(3))
@@ -630,7 +696,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             }
             seg.addView(b, lp(0, dp(36), 1f))
         }
-        amRow.addView(seg, lp(0, WRAP, 1f))
+        amRow.addView(seg, if (isHoriz) lp(MATCH, WRAP) else lp(0, WRAP, 1f))
         val active = Drive.current(prefs) != 0
         val drive = label("⧉  " + Drive.short(prefs), 12f, if (active) C.BG else C.TEXT, mono = true, bold = true).apply {
             gravity = Gravity.CENTER
@@ -640,7 +706,8 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             contentDescription = "Drive mode: " + Drive.NAMES[Drive.current(prefs)]
             setOnClickListener { toggleDrivePanel() }
         }
-        amRow.addView(drive, lp(WRAP, dp(42))); drive.margin(this, l = 8)
+        if (isHoriz) { amRow.addView(drive, lp(MATCH, dp(40))); drive.margin(this, t = 6) }
+        else { amRow.addView(drive, lp(WRAP, dp(42))); drive.margin(this, l = 8) }
     }
 
     private fun setAuto(on: Boolean) {
@@ -752,7 +819,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         histView.visibility = if (prefs.b("hist", true)) View.VISIBLE else View.GONE
         gl.zebra = prefs.b("zebra", false)
         gl.peakCol = Opt.PEAK_RGB[prefs.i("peakCol", 0).coerceIn(0, 3)]
-        gl.rotFix = rotFor(cam.lens)
+        gl.rotFix = (rotFor(cam.lens) + displayIdx()) % 4
         if (prefs.b("lensesChanged", false)) {
             prefs.setB("lensesChanged", false)
             lenses = usableLenses()
@@ -786,7 +853,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         refreshTop(); refreshLensRow(); refreshFocus(); updateFrame()
     }
 
-    private fun rotTarget(): Float = when (deviceDeg) { 90 -> -90f; 180 -> 180f; 270 -> 90f; else -> 0f }
+    private fun rotTarget(): Float = when (effDeg()) { 90 -> -90f; 180 -> 180f; 270 -> 90f; else -> 0f }
 
     private fun onDeviceRotated() {
         val target = rotTarget()
@@ -799,7 +866,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     /** Screen gravity for a corner as the user sees it (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right). */
     private fun cornerGravity(corner: Int): Int {
         val T = Gravity.TOP; val B = Gravity.BOTTOM; val S = Gravity.START; val E = Gravity.END
-        val map = when (deviceDeg) {
+        val map = when (effDeg()) {
             90 -> intArrayOf(B or S, T or S, B or E, T or E)
             270 -> intArrayOf(T or E, B or E, T or S, B or S)
             180 -> intArrayOf(B or E, B or S, T or E, T or S)
@@ -998,7 +1065,13 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private fun focusAt(x: Float, y: Float) {
         val l = cam.lens ?: return
         overlay.afPoint = PointF(x, y); overlay.invalidate()
-        val u = x / overlay.width; val v = y / overlay.height
+        var u = x / overlay.width; var v = y / overlay.height
+        // Undo the screen turn first, so the tap matches the phone's upright coordinates.
+        when (displayIdx()) {
+            1 -> { val t = u; u = v; v = 1f - t }
+            2 -> { u = 1f - u; v = 1f - v }
+            3 -> { val t = u; u = 1f - v; v = t }
+        }
         val (nx, ny) = when (l.sensorOrientation) {
             90 -> Pair(v, 1f - u)
             270 -> Pair(1f - v, u)
