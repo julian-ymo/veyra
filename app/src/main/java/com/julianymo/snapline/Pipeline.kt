@@ -31,6 +31,10 @@ data class ShotMeta(
     val flip: Boolean,     // frame turned 90°
     val focal: Int,        // equivalent focal length of the result
     val dngOrientation: Int,
+    val bokehF: Float = 0f,             // aperture blur look (0 = off)
+    val stamp: Boolean = false,         // date stamp
+    val border: Int = 0,                // 0 off, 1 white, 2 black, 3 film
+    val location: android.location.Location? = null,
 )
 
 object Pipeline {
@@ -58,6 +62,25 @@ object Pipeline {
 
     /** Biggest photo we can safely hold in memory on this phone (we need about two copies at once). */
     val safePx: Long get() = (Runtime.getRuntime().maxMemory() / 10L).coerceIn(4_000_000L, 26_000_000L)
+
+    /** Largest single photo we try to process at full size (two copies + headroom), e.g. 50MP on a Fold 4. */
+    val bigPx: Long get() = (Runtime.getRuntime().maxMemory() / 9L).coerceIn(4_000_000L, 210_000_000L)
+
+    /** Aperture blur, date stamp and border, after the recipe. May return a new bitmap (recycling the old). */
+    fun finish(bmp: Bitmap, meta: ShotMeta): Bitmap {
+        if (meta.bokehF > 0f) {
+            try { Bokeh.apply(bmp, meta.bokehF, meta.focal) } catch (e: Throwable) { }
+        }
+        var out = bmp
+        if (meta.stamp) try { Stamp.date(out) } catch (e: Throwable) { }
+        if (meta.border > 0) {
+            try {
+                val b = Stamp.border(out, meta.border, meta.recipe.name, meta.focal)
+                if (b !== out) { out.recycle(); out = b }
+            } catch (e: Throwable) { }
+        }
+        return out
+    }
 
     fun decode(bytes: ByteArray, maxPx: Long = safePx): Bitmap? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -133,6 +156,7 @@ object Pipeline {
             e.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "Veyra recipe: ${meta.recipe.name}")
             e.setAttribute(ExifInterface.TAG_SOFTWARE, "Veyra")
             e.setAttribute(ExifInterface.TAG_USER_COMMENT, meta.recipe.shareCode())
+            meta.location?.let { e.setGpsInfo(it) }
             e.saveAttributes()
         } catch (ex: Exception) { }
         val uri = Store.insert(ctx, "$name.jpg", "image/jpeg") { os -> FileInputStream(tmp).use { it.copyTo(os) } }
@@ -224,6 +248,7 @@ class Stacker {
     var firstJpeg: ByteArray? = null
     private var sum: ShortArray? = null
     private var mx: IntArray? = null
+    private var ref: SmallGray? = null
 
     private fun start(b: Bitmap, jpeg: ByteArray): Boolean {
         if (count == 0) {
@@ -234,17 +259,24 @@ class Stacker {
         return b.width == w && b.height == h
     }
 
-    fun addAverage(jpeg: ByteArray) {
+    /** align = line each frame up with the first (handheld ND). Off for multi-exposure, which is meant to overlap. */
+    fun addAverage(jpeg: ByteArray, align: Boolean = false) {
         val b = Pipeline.decode(jpeg, 13_000_000L) ?: return
         if (!start(b, jpeg)) { b.recycle(); return }
         if (sum == null) sum = ShortArray(w * h * 3)
         val s = sum!!
+        var dx = 0; var dy = 0
+        if (align) {
+            val sg = Align.small(b)
+            val r0 = ref
+            if (r0 == null) ref = sg else { val o = Align.offset(r0, sg); dx = o.first; dy = o.second }
+        }
         val row = IntArray(w)
         for (y in 0 until h) {
-            b.getPixels(row, 0, w, 0, y, w, 1)
+            b.getPixels(row, 0, w, 0, (y + dy).coerceIn(0, h - 1), w, 1)
             var k = y * w * 3
             for (x in 0 until w) {
-                val c = row[x]
+                val c = row[(x + dx).coerceIn(0, w - 1)]
                 s[k] = (s[k] + ((c shr 16) and 255)).toShort()
                 s[k + 1] = (s[k + 1] + ((c shr 8) and 255)).toShort()
                 s[k + 2] = (s[k + 2] + (c and 255)).toShort()

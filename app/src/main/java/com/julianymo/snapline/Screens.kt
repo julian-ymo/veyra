@@ -167,7 +167,30 @@ class RecipesActivity : Activity() {
         return if (parts.isEmpty()) "Default settings" else parts.joinToString(" · ")
     }
 
+    /** QR code on screen (friends scan it or screenshot it), plus save / share. */
     private fun share(r: Recipe) {
+        val code = r.shareCode()
+        val qr = try { Qr.encode(code, 720) } catch (e: Exception) { null }
+        if (qr == null) { shareText(r); return }
+        val iv = android.widget.ImageView(this).apply {
+            setImageBitmap(qr); setPadding(dp(16), dp(16), dp(16), dp(16)); setBackgroundColor(Color.WHITE)
+            adjustViewBounds = true
+        }
+        AlertDialog.Builder(this)
+            .setTitle(r.name)
+            .setView(iv)
+            .setPositiveButton("Share code") { _, _ -> shareText(r) }
+            .setNeutralButton("Save QR image") { _, _ ->
+                val uri = Store.insert(this, "recipe_" + r.name.replace(Regex("[^A-Za-z0-9]"), "") + ".png", "image/png") { os ->
+                    qr.compress(Bitmap.CompressFormat.PNG, 100, os)
+                }
+                Toast.makeText(this, if (uri != null) "QR saved to DCIM/Veyra" else "Could not save", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun shareText(r: Recipe) {
         val code = r.shareCode()
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Veyra recipe", code))
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
@@ -194,8 +217,31 @@ class RecipesActivity : Activity() {
                 if (r == null) Toast.makeText(this, "That code isn't a Veyra recipe", Toast.LENGTH_SHORT).show()
                 else { store.upsert(r); render(); Toast.makeText(this, "Added ${r.name}", Toast.LENGTH_SHORT).show() }
             }
+            .setNeutralButton("Scan QR from photo") { _, _ ->
+                startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, 41)
+            }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode != 41 || resultCode != RESULT_OK || uri == null) return
+        Thread {
+            val text = try {
+                val b = contentResolver.openInputStream(uri)?.use {
+                    android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 })
+                }
+                b?.let { Qr.decode(it) }
+            } catch (e: Exception) { null }
+            runOnUiThread {
+                val r = text?.let { Recipe.fromCode(it) }
+                if (r == null) Toast.makeText(this, "No Veyra recipe QR found in that picture", Toast.LENGTH_SHORT).show()
+                else { store.upsert(r); render(); Toast.makeText(this, "Added ${r.name}", Toast.LENGTH_SHORT).show() }
+            }
+        }.start()
     }
 }
 
@@ -417,12 +463,23 @@ class MenuActivity : Activity() {
         body.addView(sectionTitle("Image"))
         addRow("Aspect ratio", Opt.RATIO_NAMES[prefs.i("ratio", 0)]) { cycle("ratio", 0, Opt.RATIOS.size) }
         addRow("File format", if (!rawOk) "JPG (no RAW on this phone)" else if (prefs.b("raw", true)) "DNG + JPG" else "JPG", prefs.b("raw", true) && rawOk) { if (rawOk) flip("raw", true) }
+        val hiResLens = lenses.firstOrNull { it.hiResOk && it.name == "Main" }
+        if (hiResLens != null) addRow("Full resolution (${hiResLens.mp}MP)", if (prefs.b("hiRes", false)) "On · main camera, no RAW" else "Off · 12MP", prefs.b("hiRes", false)) { flip("hiRes", false) }
+        else addRow("Full resolution", "Not offered by this phone") { }
+        addRow("Date stamp", onOff(prefs.b("stamp", false)), prefs.b("stamp", false)) { flip("stamp", false) }
+        addRow("Border", Opt.BORDERS[prefs.i("border", 0)], prefs.i("border", 0) > 0) { cycle("border", 0, Opt.BORDERS.size) }
+        val bf = prefs.f("bokehF", 0f)
+        addRow("Aperture look (blur)", if (bf == 0f) "Off" else String.format(Locale.US, "F%.1f", bf), bf > 0f) {
+            val i = Opt.BOKEH_F.indexOfFirst { Math.abs(it - bf) < 0.01f }
+            prefs.setF("bokehF", Opt.BOKEH_F[(i + 1) % Opt.BOKEH_F.size]); render()
+        }
         addRow("JPG quality", if (prefs.i("quality", 0) == 1) "100" else "95") { cycle("quality", 0, 2) }
         addRow("Frame orientation", if (prefs.b("flip", false)) "Turned 90°" else "Follows phone") { flip("flip", false) }
 
         body.addView(sectionTitle("Exposure"))
         val nd = Opt.ND_STOPS[prefs.i("nd", 0)]
         addRow("ND filter (imitated)", if (nd == 0) "Off" else "ND$nd · ${1 shl nd} frames", nd > 0) { cycle("nd", 0, Opt.ND_STOPS.size) }
+        addRow("Metering", Opt.METERS[prefs.i("meter", 0)], prefs.i("meter", 0) > 0) { cycle("meter", 0, Opt.METERS.size) }
         addRow("Snap focus distance", Opt.snapName(Opt.SNAP_M[prefs.i("snap", 2)]), true) { cycle("snap", 2, Opt.SNAP_M.size) }
 
         body.addView(sectionTitle("Drive"))
@@ -431,6 +488,9 @@ class MenuActivity : Activity() {
         addRow("Interval", "${Opt.INTERVALS[prefs.i("intSec", 2)]}s") { cycle("intSec", 2, Opt.INTERVALS.size) }
         addRow("Interval shots", Opt.INTERVAL_SHOTS[prefs.i("intShots", 2)].toString()) { cycle("intShots", 2, Opt.INTERVAL_SHOTS.size) }
         addRow("Multi-exposure shots", Opt.MULTI_SHOTS[prefs.i("multiN", 1)].toString()) { cycle("multiN", 1, Opt.MULTI_SHOTS.size) }
+        val tm = Opt.TIMERS[prefs.i("timer", 0)]
+        addRow("Self-timer", if (tm == 0) "Off" else "${tm}s", tm > 0) { cycle("timer", 0, Opt.TIMERS.size) }
+        addRow("Touch shutter", onOff(prefs.b("touchShoot", false)), prefs.b("touchShoot", false)) { flip("touchShoot", false) }
         body.addView(label("Interval composite keeps the brightest pixels of every frame (star and light trails — use a tripod). " +
             "Multi-exposure averages 2–9 shots, showing earlier shots on the viewfinder; hold the shutter to cancel.", 11f, C.DIM2).apply { setPadding(0, dp(6), 0, 0) })
 
@@ -438,12 +498,30 @@ class MenuActivity : Activity() {
         addRow("Electronic level", onOff(prefs.b("level", true)), prefs.b("level", true)) { flip("level", true) }
         addRow("Highlight warning (zebra)", onOff(prefs.b("zebra", true)), prefs.b("zebra", true)) { flip("zebra", true) }
         addRow("Grid", onOff(prefs.b("grid", true))) { flip("grid", true) }
+        addRow("Live histogram", onOff(prefs.b("hist", true)), prefs.b("hist", true)) { flip("hist", true) }
+        addRow("Suggest recipe from the light", onOff(prefs.b("suggest", true)), prefs.b("suggest", true)) { flip("suggest", true) }
+        addRow("Save location (GPS)", onOff(prefs.b("gps", false)), prefs.b("gps", false)) {
+            val on = !prefs.b("gps", false)
+            prefs.setB("gps", on)
+            if (on && !Geo.allowed(this)) requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 5)
+            render()
+        }
         addRow("Focus peaking colour", Opt.PEAK_COLORS[prefs.i("peakCol", 0)]) { cycle("peakCol", 0, Opt.PEAK_COLORS.size) }
         val vr = prefs.i("vfRot", 0)
         addRow("Viewfinder rotation fix", if (vr == 0) "Off" else "${vr * 90}°", vr != 0) { cycle("vfRot", 0, 4) }
         addRow("Volume keys", if (prefs.b("volShutter", true)) "Shutter" else "Volume", prefs.b("volShutter", true)) { flip("volShutter", true) }
 
         body.addView(label("Only use the rotation fix if the viewfinder looks sideways on your phone.", 11f, C.DIM2).apply { setPadding(0, dp(6), 0, 0) })
+
+        body.addView(sectionTitle("Quick launch"))
+        addRow("Open Veyra fast", "How to") {
+            AlertDialog.Builder(this).setTitle("Open Veyra fast")
+                .setMessage("• Samsung: Settings → Advanced features → Side button → Double press → Open app → Veyra.\n\n" +
+                    "• Quick Settings: pull down twice, tap the pencil, drag the Veyra tile in.\n\n" +
+                    "• Lock screen: Veyra opens over the lock screen when started from the lock-screen camera shortcut (if your phone lets you pick the app).\n\n" +
+                    "• Long-press the Veyra icon for Recipes and Gallery shortcuts.")
+                .setPositiveButton("OK", null).show()
+        }
 
         body.addView(sectionTitle("Storage"))
         addRow("Keep originals for re-apply", onOff(prefs.b("keepOrig", true)) + " · ${Originals.count(this)} (${Originals.sizeMb(this)} MB)", prefs.b("keepOrig", true)) { flip("keepOrig", true) }

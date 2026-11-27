@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="recipes"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/sc_recipes">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.julianymo.snapline"
+            android:targetClass="com.julianymo.snapline.MainActivity">
+            <extra android:name="open" android:value="recipes" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="gallery"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher_foreground"
+        android:shortcutShortLabel="@string/sc_gallery">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.julianymo.snapline"
+            android:targetClass="com.julianymo.snapline.MainActivity">
+            <extra android:name="open" android:value="gallery" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -19,6 +19,7 @@ data class Lens(
     val apertures: FloatArray,
     val minFocus: Float,
     val ois: Boolean,
+    val hiResOk: Boolean,
     val sensorOrientation: Int,
 ) {
     var zoom: String = "1×"
@@ -106,6 +107,8 @@ object LensScanner {
             apertures = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: FloatArray(0),
             minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
             ois = ois,
+            hiResOk = Build.VERSION.SDK_INT >= 31 &&
+                caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR),
             sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
         )
     }

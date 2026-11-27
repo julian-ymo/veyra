@@ -9,6 +9,7 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -39,6 +40,7 @@ class ShotSettings {
     var snapM = 2f        // 0 = infinity
     var mfDiopter = 0f
     var aperture = 0f
+    var meter = 0         // 0 multi, 1 centre, 2 spot, 3 highlight-weighted
 }
 
 class Shot(val jpeg: ByteArray?, val raw: Image?, val rawChars: CameraCharacteristics?, val rawResult: CaptureResult?)
@@ -81,7 +83,14 @@ class CameraController(ctx: Context, private val listener: Listener) {
     @Volatile var aeIso = 100
 
     @SuppressLint("MissingPermission")
-    fun open(l: Lens, st: SurfaceTexture, wantRaw: Boolean) {
+    /** True while the main camera shoots at its full sensor resolution (e.g. 50MP). */
+    @Volatile var hiResActive = false; private set
+    @Volatile var hiResSize: Size? = null; private set
+    /** Highlight-weighted metering: extra negative EV while bright areas clip. */
+    @Volatile var hlComp = 0f; private set
+    private var lastHl = 0L
+
+    fun open(l: Lens, st: SurfaceTexture, wantRaw: Boolean, wantHiRes: Boolean = false) {
         handler.post {
             closeInternal()
             val token = ++openToken
@@ -100,9 +109,17 @@ class CameraController(ctx: Context, private val listener: Listener) {
                     ?: throw IllegalStateException("No stream map")
                 val prev = pickPreview(map.getOutputSizes(SurfaceTexture::class.java) ?: arrayOf(Size(1440, 1080)))
                 st.setDefaultBufferSize(prev.width, prev.height)
-                val jpegSize = pickLargest(map.getOutputSizes(ImageFormat.JPEG) ?: arrayOf(prev))
-                jpegReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 3)
-                if (wantRaw && l.rawOk) {
+                var jpegSize = pickLargest(map.getOutputSizes(ImageFormat.JPEG) ?: arrayOf(prev))
+                hiResActive = false; hiResSize = null; hlComp = 0f
+                if (wantHiRes && l.hiResOk && l.physicalId == null && Build.VERSION.SDK_INT >= 31) {
+                    val maxMap = pc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+                    val big = maxMap?.getOutputSizes(ImageFormat.JPEG)?.maxByOrNull { it.width.toLong() * it.height }
+                    if (big != null && big.width.toLong() * big.height > jpegSize.width.toLong() * jpegSize.height) {
+                        jpegSize = big; hiResActive = true; hiResSize = big
+                    }
+                }
+                jpegReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 2)
+                if (wantRaw && l.rawOk && !hiResActive) {
                     val rs = map.getOutputSizes(ImageFormat.RAW_SENSOR)
                     if (rs != null && rs.isNotEmpty()) {
                         val big = rs.maxByOrNull { it.width.toLong() * it.height }!!
@@ -158,13 +175,30 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 main.post { listener.onCameraReady(l, prev) }
             }
             override fun onConfigureFailed(ss: CameraCaptureSession) {
+                if (hiResActive && token == openToken) {
+                    // Full-resolution stream refused: fall back to the normal size.
+                    hiResActive = false; hiResSize = null
+                    val map = physChars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    val js = map?.getOutputSizes(ImageFormat.JPEG)?.let { pickLargest(it) }
+                    if (js != null) {
+                        try { jpegReader?.close() } catch (e: Exception) { }
+                        jpegReader = ImageReader.newInstance(js.width, js.height, ImageFormat.JPEG, 2)
+                        createSession(d, l, prev, token, withRaw); return
+                    }
+                }
                 if (!retry()) lensFailed(l)
             }
         }
         try {
             if (Build.VERSION.SDK_INT >= 28) {
+                val jpegSurface = jpegReader!!.surface
                 val outs = surfaces.map { sf ->
-                    OutputConfiguration(sf).apply { if (usePhysical) setPhysicalCameraId(l.physicalId) }
+                    OutputConfiguration(sf).apply {
+                        if (usePhysical) setPhysicalCameraId(l.physicalId)
+                        if (hiResActive && sf === jpegSurface && Build.VERSION.SDK_INT >= 31) {
+                            addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
+                        }
+                    }
                 }
                 val exec = Executor { r -> handler.post(r) }
                 val cfg = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, exec, stateCb)
@@ -258,6 +292,30 @@ class CameraController(ctx: Context, private val listener: Listener) {
         }
     }
 
+    /** AE metering area for centre-weighted and spot metering (tap point wins for spot). */
+    private fun meterRegion(): Array<MeteringRectangle>? {
+        if (s.meter != 1 && s.meter != 2) return null
+        if (s.meter == 2) afRegions?.let { return it }
+        val act = chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return null
+        val frac = if (s.meter == 1) 0.6f else 0.12f
+        val w = (act.width() * frac).toInt(); val h = (act.height() * frac).toInt()
+        val l = act.left + (act.width() - w) / 2; val t = act.top + (act.height() - h) / 2
+        return arrayOf(MeteringRectangle(Rect(l, t, l + w, t + h), MeteringRectangle.METERING_WEIGHT_MAX))
+    }
+
+    /** Highlight-weighted metering: pull exposure down while more than ~1.5% of the picture is clipped. */
+    fun feedClip(clipFrac: Float) {
+        handler.post {
+            if (s.meter != 3 || s.mode >= 2) { if (hlComp != 0f) { hlComp = 0f; update() }; return@post }
+            val now = System.currentTimeMillis()
+            if (now - lastHl < 350) return@post
+            val old = hlComp
+            if (clipFrac > 0.015f) hlComp = (hlComp - 1f / 3f).coerceAtLeast(-2.7f)
+            else if (clipFrac < 0.004f && hlComp < 0f) hlComp = (hlComp + 1f / 3f).coerceAtMost(0f)
+            if (hlComp != old) { lastHl = now; update() }
+        }
+    }
+
     private fun autoIso() = s.mode >= 2 && !(s.mode == 4 && s.iso > 0)
 
     /** Live brightness (0..1, before the recipe) from the viewfinder. Nudges auto-ISO toward a normal exposure. */
@@ -306,6 +364,10 @@ class CameraController(ctx: Context, private val listener: Listener) {
             var idx = Math.round(s.ev / step)
             if (range != null) idx = idx.coerceIn(range.lower, range.upper)
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, idx)
+            idx = Math.round((s.ev + hlComp) / step)
+            if (range != null) idx = idx.coerceIn(range.lower, range.upper)
+            b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, idx)
+            meterRegion()?.let { if (afRegions == null || s.meter == 2) b.set(CaptureRequest.CONTROL_AE_REGIONS, it) }
         }
 
         val minF = l.minFocus
@@ -402,8 +464,11 @@ class CameraController(ctx: Context, private val listener: Listener) {
             }, handler)
             try {
                 val b = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
-                b.addTarget(previewSurface!!)
+                if (!hiResActive) b.addTarget(previewSurface!!)
                 b.addTarget(jr.surface)
+                if (hiResActive && Build.VERSION.SDK_INT >= 31) {
+                    b.set(CaptureRequest.SENSOR_PIXEL_MODE, CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
+                }
                 if (rr != null) b.addTarget(rr.surface)
                 applySettings(b, true)
                 b.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)

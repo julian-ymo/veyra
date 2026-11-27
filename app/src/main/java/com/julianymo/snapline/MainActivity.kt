@@ -43,6 +43,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -109,6 +110,13 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private var multiName = ""
 
     private val hideStatus = Runnable { statusTv.visibility = View.GONE }
+    private lateinit var histView: HistView
+    private lateinit var suggestChip: TextView
+    private lateinit var controls: LinearLayout
+    private var countdown = 0
+    private val tick = Runnable { tickTimer() }
+    private var lastSuggest = 0L
+    private var suggested: Recipe? = null
 
     companion object {
         val SHUTTERS = longArrayOf(
@@ -143,6 +151,11 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         buildUi()
         if (!prefs.b("setupDone", false)) startActivity(Intent(this, SetupActivity::class.java))
         askPermissions()
+        if (intent?.action == MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE) {
+            if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true)
+            else window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+        }
+        handleOpen(intent)
         orientListener = object : OrientationEventListener(this) {
             override fun onOrientationChanged(o: Int) {
                 if (o == OrientationEventListener.ORIENTATION_UNKNOWN) return
@@ -151,6 +164,21 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             }
         }
         sensorMgr = getSystemService(SENSOR_SERVICE) as SensorManager
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpen(intent)
+    }
+
+    /** App-icon shortcuts open straight into a screen. */
+    private fun handleOpen(i: Intent?) {
+        when (i?.getStringExtra("open")) {
+            "recipes" -> startActivity(Intent(this, RecipesActivity::class.java))
+            "gallery" -> startActivity(Intent(this, GalleryActivity::class.java))
+        }
+        i?.removeExtra("open")
     }
 
     override fun onResume() {
@@ -166,6 +194,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         }
         loadLastThumb()
+        if (prefs.b("gps", false)) Geo.start(this)
     }
 
     override fun onPause() {
@@ -175,6 +204,8 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         gl.onPause()
         orientListener?.disable()
         sensorMgr?.unregisterListener(this)
+        Geo.stop()
+        if (countdown > 0) { countdown = 0; ui.removeCallbacks(tick) }
     }
 
     override fun onDestroy() {
@@ -212,7 +243,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val s = st ?: return
         val l = LensScanner.lensFor(lenses, focal)
         if (l == null) { status("No usable camera found", 4000); return }
-        cam.open(l, s, prefs.b("raw", true))
+        cam.open(l, s, prefs.b("raw", true), prefs.b("hiRes", false))
     }
 
     private fun loadSettings() {
@@ -225,6 +256,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         s.snapM = Opt.SNAP_M[prefs.i("snap", 2).coerceIn(0, Opt.SNAP_M.size - 1)]
         s.mfDiopter = prefs.f("mf", 0f)
         s.aperture = prefs.f("ap", 0f)
+        s.meter = prefs.i("meter", 0)
     }
 
     private fun saveSettings() {
@@ -274,6 +306,10 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         gl = GlPreview(this)
         gl.onTexture = { tex -> st = tex; openCamera() }
         gl.onLuma = { mean -> cam.feedLuma(mean) }
+        gl.onStats = { clip, hist ->
+            cam.feedClip(clip)
+            if (histView.visibility == View.VISIBLE) { histView.clip = clip; histView.bins = hist }
+        }
         vf.addView(gl, FrameLayout.LayoutParams(MATCH, MATCH))
         multiImg = ImageView(this).apply { alpha = 0.45f; scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE }
         vf.addView(multiImg, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -292,6 +328,14 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             setPadding(dp(9), dp(5), dp(9), dp(5))
         }
         vf.addView(focalTv, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(10), dp(10), 0) })
+        suggestChip = label("", 11f, C.TEXT).apply {
+            background = roundBg(0xA6000000.toInt(), dp(14).toFloat(), dp(1), C.GREEN)
+            setPadding(dp(10), dp(5), dp(10), dp(5)); visibility = View.GONE
+            setOnClickListener { suggested?.let { applyRecipe(it, true) }; visibility = View.GONE }
+        }
+        vf.addView(suggestChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply { setMargins(dp(10), dp(48), 0, 0) })
+        histView = HistView(this)
+        vf.addView(histView, FrameLayout.LayoutParams(dp(104), dp(44), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(10), dp(10)) })
         statusTv = label("", 13f, C.TEXT, mono = true).apply {
             background = roundBg(0xB3000000.toInt(), dp(8).toFloat())
             setPadding(dp(12), dp(7), dp(12), dp(7)); visibility = View.GONE
@@ -342,7 +386,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         })
         overlay.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
         holder.addView(vf, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
-        root.addView(holder, lp(MATCH, 0, 1f))
+        controls = vbox().apply { gravity = Gravity.CENTER_VERTICAL }
 
         // exposure readouts
         val rr = hbox().apply { gravity = Gravity.CENTER; setPadding(dp(6), dp(4), dp(6), 0) }
@@ -355,7 +399,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             rotatables.add(t)
             rr.addView(t, lp(0, WRAP, 1f))
         }
-        root.addView(rr, lp(MATCH, WRAP))
+        controls.addView(rr, lp(MATCH, WRAP))
 
         // ruler / dial
         val dialHolder = FrameLayout(this)
@@ -372,12 +416,12 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             visibility = View.GONE
         }
         dialHolder.addView(dialScroll, FrameLayout.LayoutParams(MATCH, MATCH))
-        root.addView(dialHolder, lp(MATCH, dp(50)))
+        controls.addView(dialHolder, lp(MATCH, dp(50)))
 
         lensRow = hbox().apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(2)) }
-        root.addView(lensRow, lp(MATCH, WRAP))
+        controls.addView(lensRow, lp(MATCH, WRAP))
         uRow = hbox().apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(2)) }
-        root.addView(uRow, lp(MATCH, WRAP))
+        controls.addView(uRow, lp(MATCH, WRAP))
 
         // shutter row
         val bottom = hbox().apply { setPadding(dp(30), dp(6), dp(30), dp(14)) }
@@ -407,8 +451,18 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         bottom.addView(shutter, lp(dp(78), dp(78)))
         bottom.addView(spacer())
         bottom.addView(recipeBtn, lp(dp(52), dp(52)))
-        root.addView(bottom, lp(MATCH, WRAP))
+        controls.addView(bottom, lp(MATCH, WRAP))
 
+        // Unfolded Fold / tablet: viewfinder on the left, controls on the right.
+        if (resources.configuration.smallestScreenWidthDp >= 600) {
+            val body = hbox()
+            body.addView(holder, lp(0, MATCH, 1f))
+            body.addView(controls, lp(dp(400), MATCH))
+            root.addView(body, lp(MATCH, 0, 1f))
+        } else {
+            root.addView(holder, lp(MATCH, 0, 1f))
+            root.addView(controls, lp(MATCH, WRAP))
+        }
         setContentView(root)
     }
 
@@ -428,7 +482,11 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         ndBtn.text = if (nd > 0) "ND$nd" else "ND"
         ndBtn.setTextColor(if (nd > 0) C.AMBER else C.DIM)
         val drive = prefs.i("drive", 0)
-        fileTv.text = (if (cam.rawActive) "RAW+JPG" else "JPG") + when (drive) { 1 -> " · INT"; 2 -> " · MULTI"; else -> "" }
+        fileTv.text = (if (cam.hiResActive) "${cam.lens?.mp ?: ""}MP " else "") +
+            (if (cam.rawActive) "RAW+JPG" else "JPG") +
+            when (drive) { 1 -> " · INT"; 2 -> " · MULTI"; 3 -> " · BKT"; 4 -> " · RCP×3"; else -> "" } +
+            Opt.METER_TAGS[cam.s.meter.coerceIn(0, 3)] +
+            (Opt.TIMERS[prefs.i("timer", 0).coerceIn(0, 2)].let { if (it > 0) " · ${it}s" else "" })
         val lens = LensScanner.lensFor(lenses, focal)
         if (lens != null) {
             val crop = focal > lens.eq + 1
@@ -452,6 +510,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val ap = l?.apertures ?: FloatArray(0)
         val apTxt = when {
             ap.size > 1 -> String.format(Locale.US, "F%.1f", if (s.aperture > 0f) s.aperture else ap[0])
+            prefs.f("bokehF", 0f) > 0f -> String.format(Locale.US, "F%.1f·look", prefs.f("bokehF", 0f))
             ap.size == 1 -> String.format(Locale.US, "F%.1f", ap[0])
             else -> "—"
         }
@@ -527,6 +586,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private fun applyDisplayPrefs() {
         overlay.grid = prefs.b("grid", true)
         overlay.level = prefs.b("level", true)
+        histView.visibility = if (prefs.b("hist", true)) View.VISIBLE else View.GONE
         gl.zebra = prefs.b("zebra", true)
         gl.peakCol = Opt.PEAK_RGB[prefs.i("peakCol", 0).coerceIn(0, 3)]
         gl.rotFix = prefs.i("vfRot", 0).coerceIn(0, 3)
@@ -605,11 +665,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         if (dialKey == i) { closeDial(); return }
         val l = cam.lens ?: LensScanner.lensFor(lenses, focal)
         if ((i == 0 || i == 2) && l?.manualOk != true) { toast("This camera doesn't allow manual shutter / ISO"); return }
-        if (i == 1 && (l == null || l.apertures.size <= 1)) {
-            val a = l?.apertures?.firstOrNull()
-            toast(if (a != null) String.format(Locale.US, "Fixed aperture F%.1f on this lens", a) else "Fixed aperture on this lens")
-            return
-        }
+
         dialKey = i
         buildDial(i)
         dialScroll.visibility = View.VISIBLE
@@ -645,7 +701,18 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             }
             1 -> {
                 val l = cam.lens
-                if (l != null) for (a in l.apertures) add(String.format(Locale.US, "F%.1f", a), s.aperture == a) { s.aperture = a }
+                if (l != null && l.apertures.size > 1) {
+                    for (a in l.apertures) add(String.format(Locale.US, "F%.1f", a), s.aperture == a) { s.aperture = a }
+                } else {
+                    // Fixed aperture: an aperture *look* — people stay sharp, background blurs on the saved photo.
+                    val cur = prefs.f("bokehF", 0f)
+                    for (f in Opt.BOKEH_F) {
+                        add(if (f == 0f) "Off" else String.format(Locale.US, "F%.1f", f), abs(cur - f) < 0.01f) {
+                            prefs.setF("bokehF", f)
+                            if (f > 0f) status("Aperture look: blurs the background behind people", 2000)
+                        }
+                    }
+                }
             }
             2 -> {
                 val range = pc?.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
@@ -676,6 +743,20 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     override fun onMeter(expNs: Long, iso: Int) {
         if (cam.s.mode < 2) { meterExp = expNs; meterIso = iso }
         refreshReads()
+        if (prefs.b("suggest", true)) {
+            val now = System.currentTimeMillis()
+            if (now - lastSuggest > 3000) {
+                lastSuggest = now
+                val f = cam.lens?.apertures?.firstOrNull() ?: 1.8f
+                val ev = Suggest.ev100(expNs, iso, f)
+                val pick = Suggest.pick(store, ev)
+                suggested = pick
+                if (pick != null && pick.id != store.currentId) {
+                    suggestChip.text = "${Suggest.label(ev)} · try ${pick.name}"
+                    suggestChip.visibility = View.VISIBLE
+                } else suggestChip.visibility = View.GONE
+            }
+        } else suggestChip.visibility = View.GONE
     }
 
     // ───────────────────────── focus ─────────────────────────
@@ -705,7 +786,15 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
     private fun onViewfinderTap(x: Float, y: Float) {
         if (stripScroll.visibility == View.VISIBLE) { stripScroll.visibility = View.GONE; return }
+        if (prefs.b("touchShoot", false)) {
+            if (cam.s.focusMode == 1) { focusAt(x, y); ui.postDelayed({ shoot() }, 650) } else shoot()
+            return
+        }
         if (cam.s.focusMode != 1) return
+        focusAt(x, y)
+    }
+
+    private fun focusAt(x: Float, y: Float) {
         val l = cam.lens ?: return
         overlay.afPoint = PointF(x, y); overlay.invalidate()
         val u = x / overlay.width; val v = y / overlay.height
@@ -777,10 +866,18 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         return (so + deviceDeg) % 360
     }
 
-    private fun meta(): ShotMeta = ShotMeta(
-        store.current(), cropK(), prefs.i("ratio", 0), prefs.b("flip", false), focal,
-        Pipeline.exifFromDegrees(jpegOri())
-    )
+    private fun meta(): ShotMeta {
+        val l = LensScanner.lensFor(lenses, focal)
+        val bokeh = if (l != null && l.apertures.size <= 1) prefs.f("bokehF", 0f) else 0f
+        return ShotMeta(
+            store.current(), cropK(), prefs.i("ratio", 0), prefs.b("flip", false), focal,
+            Pipeline.exifFromDegrees(jpegOri()),
+            bokehF = bokeh,
+            stamp = prefs.b("stamp", false),
+            border = prefs.i("border", 0),
+            location = if (prefs.b("gps", false)) Geo.latest else null,
+        )
+    }
 
     private fun newName() = "VRA_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
 
@@ -788,11 +885,29 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
     private fun shoot() {
         if (intervalOn) { stopInterval(); return }
+        if (countdown > 0) { countdown = 0; ui.removeCallbacks(tick); status("Timer cancelled", 900); return }
         if (busy || cam.lens == null) return
         stripScroll.visibility = View.GONE
+        val t = Opt.TIMERS[prefs.i("timer", 0).coerceIn(0, Opt.TIMERS.size - 1)]
+        if (t > 0) { countdown = t; tickTimer(); return }
+        fire()
+    }
+
+    private fun tickTimer() {
+        if (countdown <= 0) { status("", 1); fire(); return }
+        status("⏱  $countdown", 0)
+        countdown--
+        ui.postDelayed(tick, 1000)
+        if (countdown == 0) { ui.removeCallbacks(tick); ui.postDelayed({ status("", 1); fire() }, 1000) }
+    }
+
+    private fun fire() {
+        if (busy || cam.lens == null) return
         when (prefs.i("drive", 0)) {
             1 -> startInterval()
             2 -> multiShot()
+            3 -> expBracket()
+            4 -> recipeBracket()
             else -> {
                 val nd = Opt.ND_STOPS[prefs.i("nd", 0).coerceIn(0, Opt.ND_STOPS.size - 1)]
                 if (nd > 0) ndShot(nd) else singleShot()
@@ -814,7 +929,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         cam.capture(jpegOri(), withRaw) { shot -> saver.execute { processShot(shot, m, name, q) } }
     }
 
-    private fun processShot(shot: Shot, m: ShotMeta, name: String, q: Int) {
+    private fun processShot(shot: Shot, m: ShotMeta, name: String, q: Int, keepBusy: Boolean = false) {
         val raw = shot.raw
         var dngOk = false
         if (raw != null) {
@@ -834,18 +949,78 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             }
         }
         val jpeg = shot.jpeg
-        if (jpeg == null) { ui.post { busy = false; status("Capture failed", 2000) }; return }
+        if (jpeg == null) { ui.post { if (!keepBusy) busy = false; status("Capture failed", 2000) }; return }
         try {
-            val bmp = Pipeline.decode(jpeg) ?: throw OutOfMemoryError()
-            val out = Pipeline.render(bmp, Pipeline.degrees(Pipeline.exifOrientation(jpeg)), m)
-            Pipeline.saveJpeg(this, out, name, jpeg, m, q)
-            log.put(name, m)
+            renderSave(jpeg, m, name, q)
             if (prefs.b("keepOrig", true)) Originals.save(this, name, jpeg)
-            val th = Pipeline.thumb(out)
-            out.recycle()
-            ui.post { busy = false; thumb.setImageBitmap(th); status(if (dngOk) "Saved JPG + DNG" else "Saved", 1200) }
+            ui.post { if (!keepBusy) busy = false; status(if (dngOk) "Saved JPG + DNG" else "Saved", 1200) }
         } catch (e: Throwable) {
-            ui.post { busy = false; status("Could not save: " + (e.message ?: "memory"), 2500) }
+            ui.post { if (!keepBusy) busy = false; status("Could not save: " + (e.message ?: "memory"), 2500) }
+        }
+    }
+
+    /** Camera JPEG → full-size recipe render → blur / stamp / border → saved JPG. */
+    private fun renderSave(jpeg: ByteArray, m: ShotMeta, name: String, q: Int) {
+        val bmp = Pipeline.decode(jpeg, Pipeline.bigPx) ?: Pipeline.decode(jpeg) ?: throw OutOfMemoryError()
+        val out = Pipeline.finish(Pipeline.render(bmp, Pipeline.degrees(Pipeline.exifOrientation(jpeg)), m), m)
+        Pipeline.saveJpeg(this, out, name, jpeg, m, q)
+        log.put(name, m)
+        val th = Pipeline.thumb(out)
+        out.recycle()
+        ui.post { thumb.setImageBitmap(th) }
+    }
+
+    /** Three exposures: 0, −1 and +1 EV (shutter in M with fixed ISO). */
+    private fun expBracket() {
+        busy = true
+        val s = cam.s
+        val baseEv = s.ev; val baseSh = s.shutterNs
+        val fixedIso = s.mode == 4 && s.iso > 0 && cam.lens?.manualOk == true
+        val steps = listOf(0f, -1f, 1f)
+        val name = newName(); val q = quality()
+        fun shotAt(i: Int) {
+            if (i >= steps.size) {
+                s.ev = baseEv; s.shutterNs = baseSh; cam.update()
+                busy = false; status("Bracket saved · 3 photos", 1500); return
+            }
+            val d = steps[i]
+            if (fixedIso) s.shutterNs = (baseSh * Math.pow(2.0, d.toDouble())).toLong() else s.ev = baseEv + d
+            cam.update()
+            ui.postDelayed({
+                blink()
+                status("Bracket ${i + 1}/3 · ${if (d > 0) "+" else ""}${d.toInt()} EV", 0)
+                val m = meta()
+                cam.capture(jpegOri(), prefs.b("raw", true)) { shot ->
+                    saver.execute {
+                        processShot(shot, m, "${name}_${i + 1}", q, keepBusy = true)
+                        ui.post { shotAt(i + 1) }
+                    }
+                }
+            }, if (i == 0) 0L else 500L)
+        }
+        shotAt(0)
+    }
+
+    /** One press, the same photo saved in three recipes. */
+    private fun recipeBracket() {
+        busy = true
+        blink()
+        status("Recipe bracket…", 0)
+        val looks = mutableListOf(store.current())
+        for (sl in 1..3) store.byId(store.slot(sl))?.let { if (looks.none { x -> x.id == it.id }) looks.add(it) }
+        for (r in store.list) if (looks.size < 3 && looks.none { it.id == r.id }) looks.add(r)
+        val base = meta(); val name = newName(); val q = quality()
+        cam.capture(jpegOri(), prefs.b("raw", true)) { shot ->
+            saver.execute {
+                processShot(shot, base.copy(recipe = looks[0]), name, q, keepBusy = true)
+                val jpeg = shot.jpeg
+                if (jpeg != null) {
+                    for (k in 1 until min(3, looks.size)) {
+                        try { renderSave(jpeg, base.copy(recipe = looks[k]), "${name}_${k + 1}", q) } catch (e: Throwable) { }
+                    }
+                }
+                ui.post { busy = false; status("Saved ${min(3, looks.size)} looks: " + looks.take(3).joinToString(", ") { it.name }, 2200) }
+            }
         }
     }
 
@@ -853,7 +1028,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         try {
             val bmp = stack.result()
             if (bmp == null) { ui.post { busy = false; shutter.recording = false; status("Nothing captured", 1500) }; return }
-            val out = Pipeline.render(bmp, stack.rot, m)
+            val out = Pipeline.finish(Pipeline.render(bmp, stack.rot, m), m)
             Pipeline.saveJpeg(this, out, name, stack.firstJpeg, m, q)
             log.put(name, m)
             val th = Pipeline.thumb(out)
@@ -879,7 +1054,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             cam.capture(ori, false) { shot ->
                 saver.execute {
                     val j = shot.jpeg
-                    if (j != null) stack.addAverage(j)
+                    if (j != null) stack.addAverage(j, align = true)
                     ui.post { status("ND$stops · ${i + 1}/$n", 0) }
                     if (j != null && i + 1 < n) next(i + 1) else finishStack(stack, m, name, q)
                 }

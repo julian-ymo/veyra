@@ -19,6 +19,8 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     var onTexture: ((SurfaceTexture) -> Unit)? = null
     /** Average brightness of the raw camera picture (0..1), about three times a second. */
     var onLuma: ((Float) -> Unit)? = null
+    /** Clipped fraction (0..1) and a 32-bin brightness histogram, from the same readback. */
+    var onStats: ((Float, FloatArray) -> Unit)? = null
 
     @Volatile var shade = 0f
     @Volatile var grain = 0f
@@ -45,7 +47,7 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
     private lateinit var verts: FloatBuffer
     private var fbo = 0
     private var fboTex = 0
-    private val px = ByteBuffer.allocateDirect(16 * 16 * 4).order(ByteOrder.nativeOrder())
+    private val px = ByteBuffer.allocateDirect(32 * 32 * 4).order(ByteOrder.nativeOrder())
 
     init {
         setEGLContextClientVersion(2)
@@ -78,7 +80,7 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         val ft = IntArray(1); GLES20.glGenTextures(1, ft, 0); fboTex = ft[0]
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTex)
         texParams(GLES20.GL_TEXTURE_2D)
-        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 16, 16, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 32, 32, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
         val fb = IntArray(1); GLES20.glGenFramebuffers(1, fb, 0); fbo = fb[0]
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
         GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTex, 0)
@@ -118,23 +120,29 @@ class GlPreview @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
             lutDirty = false
         }
         frame++
-        if (frame % 10 == 0 && onLuma != null) {
+        if (frame % 10 == 0 && (onLuma != null || onStats != null)) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
-            GLES20.glViewport(0, 0, 16, 16)
-            draw(false, 16, 16)
+            GLES20.glViewport(0, 0, 32, 32)
+            draw(false, 32, 32)
             px.position(0)
-            GLES20.glReadPixels(0, 0, 16, 16, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px)
+            GLES20.glReadPixels(0, 0, 32, 32, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, vw, vh)
             var sum = 0f
-            for (i in 0 until 256) {
+            var clip = 0
+            val hist = FloatArray(32)
+            for (i in 0 until 1024) {
                 val r = px.get(i * 4).toInt() and 255
                 val g = px.get(i * 4 + 1).toInt() and 255
                 val bl = px.get(i * 4 + 2).toInt() and 255
-                sum += (0.299f * r + 0.587f * g + 0.114f * bl) / 255f
+                val l = (0.299f * r + 0.587f * g + 0.114f * bl) / 255f
+                sum += l
+                if (maxOf(r, g, bl) >= 248) clip++
+                hist[(l * 31.99f).toInt().coerceIn(0, 31)] += 1f
             }
-            val mean = sum / 256f
-            post { onLuma?.invoke(mean) }
+            val mean = sum / 1024f
+            val clipFrac = clip / 1024f
+            post { onLuma?.invoke(mean); onStats?.invoke(clipFrac, hist) }
         }
         draw(true, vw, vh)
     }

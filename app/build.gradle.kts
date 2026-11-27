@@ -53,4 +53,6 @@ android {
 
 dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
 }
