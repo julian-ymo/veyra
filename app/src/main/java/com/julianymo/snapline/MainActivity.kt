@@ -73,7 +73,6 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private lateinit var modeBtn: TextView
     private lateinit var fileTv: TextView
     private lateinit var ratioBtn: TextView
-    private lateinit var flipBtn: TextView
     private lateinit var ndBtn: TextView
     private lateinit var recipeChip: TextView
     private lateinit var focalTv: TextView
@@ -290,14 +289,13 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         }
         fileTv = label("JPG", 11f, C.DIM, mono = true).apply { setPadding(dp(8), 0, dp(4), 0) }
         ratioBtn = smallBtn("3:2") { cycleRatio() }
-        flipBtn = smallBtn("▯") { toggleFlip() }.apply { contentDescription = "Turn frame portrait or landscape" }
         ndBtn = smallBtn("ND") { cycleNd() }
         val menuBtn = smallBtn("☰") { startActivity(Intent(this, MenuActivity::class.java)) }.apply { contentDescription = "Camera menu" }
         top.addView(modeBtn)
         top.addView(fileTv)
         top.addView(ratioBtn)
         top.addView(spacer())
-        for (v in listOf(flipBtn, ndBtn, menuBtn)) { top.addView(v); v.margin(this, l = 6) }
+        for (v in listOf(ndBtn, menuBtn)) { top.addView(v); v.margin(this, l = 6) }
         root.addView(top, lp(MATCH, WRAP))
 
         // viewfinder
@@ -477,7 +475,6 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         if (l != null && !l.manualOk && cam.s.mode >= 2) cam.s.mode = 1
         modeBtn.text = MODES[cam.s.mode.coerceIn(0, 4)]
         ratioBtn.text = Opt.RATIO_NAMES[prefs.i("ratio", 0).coerceIn(0, 3)]
-        flipBtn.text = if (prefs.b("flip", false)) "▭" else "▯"
         val nd = Opt.ND_STOPS[prefs.i("nd", 0).coerceIn(0, Opt.ND_STOPS.size - 1)]
         ndBtn.text = if (nd > 0) "ND$nd" else "ND"
         ndBtn.setTextColor(if (nd > 0) C.AMBER else C.DIM)
@@ -587,7 +584,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         overlay.grid = prefs.b("grid", true)
         overlay.level = prefs.b("level", true)
         histView.visibility = if (prefs.b("hist", true)) View.VISIBLE else View.GONE
-        gl.zebra = prefs.b("zebra", true)
+        gl.zebra = prefs.b("zebra", false)
         gl.peakCol = Opt.PEAK_RGB[prefs.i("peakCol", 0).coerceIn(0, 3)]
         gl.rotFix = prefs.i("vfRot", 0).coerceIn(0, 3)
         if (prefs.b("lensesChanged", false)) {
@@ -608,7 +605,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val w = overlay.width; val h = overlay.height
         if (w == 0 || h == 0) return
         val land = deviceDeg == 90 || deviceDeg == 270
-        val flip = prefs.b("flip", false) != land
+        val flip = land
         val r = Pipeline.cropRect(w, h, prefs.i("ratio", 0), flip, cropK())
         overlay.frame = RectF(r)
         overlay.invalidate()
@@ -634,10 +631,6 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         refreshTop(); updateFrame()
     }
 
-    private fun toggleFlip() {
-        prefs.setB("flip", !prefs.b("flip", false))
-        refreshTop(); updateFrame()
-    }
 
     private fun cycleNd() {
         prefs.setI("nd", (prefs.i("nd", 0) + 1) % Opt.ND_STOPS.size)
@@ -872,7 +865,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val l = LensScanner.lensFor(lenses, focal)
         val bokeh = if (l != null && l.apertures.size <= 1) prefs.f("bokehF", 0f) else 0f
         return ShotMeta(
-            store.current(), cropK(), prefs.i("ratio", 0), prefs.b("flip", false), focal,
+            store.current(), cropK(), prefs.i("ratio", 0), false, focal,
             Pipeline.exifFromDegrees(jpegOri()),
             bokehF = bokeh,
             stamp = prefs.b("stamp", false),

@@ -474,7 +474,6 @@ class MenuActivity : Activity() {
             prefs.setF("bokehF", Opt.BOKEH_F[(i + 1) % Opt.BOKEH_F.size]); render()
         }
         addRow("JPG quality", if (prefs.i("quality", 0) == 1) "100" else "95") { cycle("quality", 0, 2) }
-        addRow("Frame orientation", if (prefs.b("flip", false)) "Turned 90°" else "Follows phone") { flip("flip", false) }
 
         body.addView(sectionTitle("Exposure"))
         val nd = Opt.ND_STOPS[prefs.i("nd", 0)]
@@ -496,7 +495,7 @@ class MenuActivity : Activity() {
 
         body.addView(sectionTitle("Display & controls"))
         addRow("Electronic level", onOff(prefs.b("level", true)), prefs.b("level", true)) { flip("level", true) }
-        addRow("Highlight warning (zebra)", onOff(prefs.b("zebra", true)), prefs.b("zebra", true)) { flip("zebra", true) }
+        addRow("Highlight warning (zebra)", onOff(prefs.b("zebra", false)), prefs.b("zebra", false)) { flip("zebra", false) }
         addRow("Grid", onOff(prefs.b("grid", true))) { flip("grid", true) }
         addRow("Live histogram", onOff(prefs.b("hist", true)), prefs.b("hist", true)) { flip("hist", true) }
         addRow("Suggest recipe from the light", onOff(prefs.b("suggest", true)), prefs.b("suggest", true)) { flip("suggest", true) }
