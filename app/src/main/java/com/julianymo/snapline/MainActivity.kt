@@ -223,7 +223,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val lens = cam.lens ?: return
         val p = lastPreview ?: return
         // The camera picture is drawn for the phone held upright; when the screen turns, turn it back.
-        gl.rotFix = (rotFor(lens) + displayIdx()) % 4
+        gl.rotFix = (rotFor(lens) + (4 - displayIdx()) % 4) % 4
         val sideways = (lens.sensorOrientation % 180 != 0) != (gl.rotFix % 2 == 1)
         vf.aspect = if (sideways) p.height.toFloat() / p.width else p.width.toFloat() / p.height
     }
@@ -819,7 +819,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         histView.visibility = if (prefs.b("hist", true)) View.VISIBLE else View.GONE
         gl.zebra = prefs.b("zebra", false)
         gl.peakCol = Opt.PEAK_RGB[prefs.i("peakCol", 0).coerceIn(0, 3)]
-        gl.rotFix = (rotFor(cam.lens) + displayIdx()) % 4
+        gl.rotFix = (rotFor(cam.lens) + (4 - displayIdx()) % 4) % 4
         if (prefs.b("lensesChanged", false)) {
             prefs.setB("lensesChanged", false)
             lenses = usableLenses()
@@ -1068,9 +1068,9 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         var u = x / overlay.width; var v = y / overlay.height
         // Undo the screen turn first, so the tap matches the phone's upright coordinates.
         when (displayIdx()) {
-            1 -> { val t = u; u = v; v = 1f - t }
+            1 -> { val t = u; u = 1f - v; v = t }
             2 -> { u = 1f - u; v = 1f - v }
-            3 -> { val t = u; u = 1f - v; v = t }
+            3 -> { val t = u; u = v; v = 1f - t }
         }
         val (nx, ny) = when (l.sensorOrientation) {
             90 -> Pair(v, 1f - u)
