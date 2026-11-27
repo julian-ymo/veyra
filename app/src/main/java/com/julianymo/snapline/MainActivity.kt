@@ -105,6 +105,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private var intervalOn = false
     @Volatile private var intervalStack: Stacker? = null
     private var intervalShots = 0
+    private var intervalFails = 0
     private var intervalMeta: ShotMeta? = null
     private var intervalName = ""
     private var multi: Stacker? = null
@@ -141,6 +142,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        AppLog.init(this)
         prefs = Prefs(this)
         store = RecipeStore(this)
         log = ShotLog(this)
@@ -158,6 +160,14 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             else window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
         handleOpen(intent)
+        AppLog.crash(this)?.let {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Veyra closed unexpectedly last time")
+                .setMessage("Send a problem report so it can be fixed? It includes your phone model, camera list and the error — no photos.")
+                .setPositiveButton("Send report") { _, _ -> shareReport(); AppLog.clearCrash(this) }
+                .setNegativeButton("Not now") { _, _ -> AppLog.clearCrash(this) }
+                .show()
+        }
         orientListener = object : OrientationEventListener(this) {
             override fun onOrientationChanged(o: Int) {
                 if (o == OrientationEventListener.ORIENTATION_UNKNOWN) return
@@ -175,6 +185,31 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     }
 
     /** App-icon shortcuts open straight into a screen. */
+    private fun shareReport() {
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Veyra problem report")
+            putExtra(Intent.EXTRA_TEXT, AppLog.report(this@MainActivity))
+        }, "Send problem report"))
+    }
+
+    /** Rotation fix for one lens (long-press the focal label), else the global one from the menu. */
+    private fun rotFor(l: Lens?): Int {
+        if (l == null) return prefs.i("vfRot", 0).coerceIn(0, 3)
+        val own = prefs.i("vfRot_" + l.key, -1)
+        return if (own in 0..3) own else prefs.i("vfRot", 0).coerceIn(0, 3)
+    }
+
+    private var lastPreview: Size? = null
+
+    private fun fitViewfinder() {
+        val lens = cam.lens ?: return
+        val p = lastPreview ?: return
+        gl.rotFix = rotFor(lens)
+        val sideways = (lens.sensorOrientation % 180 != 0) != (gl.rotFix % 2 == 1)
+        vf.aspect = if (sideways) p.height.toFloat() / p.width else p.width.toFloat() / p.height
+    }
+
     private fun handleOpen(i: Intent?) {
         when (i?.getStringExtra("open")) {
             "recipes" -> startActivity(Intent(this, RecipesActivity::class.java))
@@ -333,6 +368,16 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         focalTv = label("", 12f, C.AMBER, mono = true).apply {
             background = roundBg(0x99000000.toInt(), dp(14).toFloat())
             setPadding(dp(9), dp(5), dp(9), dp(5))
+            setOnLongClickListener {
+                val l = cam.lens
+                if (l != null) {
+                    val n = (rotFor(l) + 1) % 4
+                    prefs.setI("vfRot_" + l.key, n)
+                    fitViewfinder()
+                    status("Viewfinder turned ${n * 90}° for ${l.name}", 1800)
+                }
+                true
+            }
         }
         vf.addView(focalTv, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(10), dp(10), 0) })
         suggestChip = label("", 11f, C.TEXT).apply {
@@ -699,7 +744,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         histView.visibility = if (prefs.b("hist", true)) View.VISIBLE else View.GONE
         gl.zebra = prefs.b("zebra", false)
         gl.peakCol = Opt.PEAK_RGB[prefs.i("peakCol", 0).coerceIn(0, 3)]
-        gl.rotFix = prefs.i("vfRot", 0).coerceIn(0, 3)
+        gl.rotFix = rotFor(cam.lens)
         if (prefs.b("lensesChanged", false)) {
             prefs.setB("lensesChanged", false)
             lenses = usableLenses()
@@ -1068,6 +1113,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             if (prefs.b("keepOrig", true)) Originals.save(this, name, jpeg)
             ui.post { if (!keepBusy) busy = false; status(if (dngOk) "Saved JPG + DNG" else "Saved", 1200) }
         } catch (e: Throwable) {
+            AppLog.add("save failed", e)
             ui.post { if (!keepBusy) busy = false; status("Could not save: " + (e.message ?: "memory"), 2500) }
         }
     }
@@ -1152,6 +1198,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
                 thumb.setImageBitmap(th); status("Saved", 1500)
             }
         } catch (e: Throwable) {
+            AppLog.add("stack save failed", e)
             ui.post { busy = false; shutter.recording = false; status("Could not save: " + (e.message ?: "memory"), 2500) }
         }
     }
@@ -1182,6 +1229,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         shutter.recording = true
         intervalStack = Stacker()
         intervalShots = 0
+        intervalFails = 0
         intervalMeta = meta()
         intervalName = newName()
         val total = Opt.INTERVAL_SHOTS[prefs.i("intShots", 2).coerceIn(0, Opt.INTERVAL_SHOTS.size - 1)]
@@ -1197,6 +1245,14 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
                 val stack = intervalStack
                 if (j != null && stack != null) stack.addLighten(j)
                 ui.post {
+                    if (j == null) {
+                        intervalFails++
+                        AppLog.add("interval frame failed ($intervalFails)")
+                        if (intervalFails >= 3 && intervalOn) {
+                            status("Camera stopped responding · saving what was captured", 2500)
+                            stopInterval(); return@post
+                        }
+                    } else intervalFails = 0
                     if (intervalOn) {
                         intervalShots++
                         status("Interval composite · $intervalShots/$total · tap to stop", 0)
@@ -1303,17 +1359,18 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     override fun onCameraReady(lens: Lens, previewSize: Size) {
         gl.bufW = previewSize.width
         gl.bufH = previewSize.height
+        lastPreview = previewSize
         // Match the viewfinder to the real stream shape so nothing is stretched.
-        val sideways = (lens.sensorOrientation % 180 != 0) != (gl.rotFix % 2 == 1)
-        vf.aspect = if (sideways) previewSize.height.toFloat() / previewSize.width
-            else previewSize.width.toFloat() / previewSize.height
+        fitViewfinder()
+        AppLog.add("ready ${lens.key} ${lens.eq}mm preview ${previewSize.width}x${previewSize.height} raw=${cam.rawActive} hires=${cam.hiResActive} zoomFallback=${cam.zoomFallback}")
         refreshAll()
     }
 
-    override fun onCameraError(msg: String) { status(msg, 3500) }
+    override fun onCameraError(msg: String) { AppLog.add("camera error: $msg"); status(msg, 3500) }
 
     /** The phone wouldn't let us open this lens at all: hide it and go back to the main camera. */
     override fun onLensFailed(lens: Lens) {
+        AppLog.add("lens failed ${lens.key} ${lens.eq}mm")
         val main = lenses.firstOrNull { it.name == "Main" }
         if (main == null || lens.key == main.key || lenses.size <= 1) {
             status("This camera could not start", 3500)

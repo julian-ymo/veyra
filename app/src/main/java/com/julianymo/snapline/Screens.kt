@@ -509,7 +509,7 @@ class MenuActivity : Activity() {
         addRow("Viewfinder rotation fix", if (vr == 0) "Off" else "${vr * 90}°", vr != 0) { cycle("vfRot", 0, 4) }
         addRow("Volume keys", if (prefs.b("volShutter", true)) "Shutter" else "Volume", prefs.b("volShutter", true)) { flip("volShutter", true) }
 
-        body.addView(label("Only use the rotation fix if the viewfinder looks sideways on your phone.", 11f, C.DIM2).apply { setPadding(0, dp(6), 0, 0) })
+        body.addView(label("Only use the rotation fix if the viewfinder looks sideways on your phone. If just one lens is sideways, long-press the focal-length label on the viewfinder (e.g. \"28mm · Main\") to turn that lens only.", 11f, C.DIM2).apply { setPadding(0, dp(6), 0, 0) })
 
         body.addView(sectionTitle("Quick launch"))
         addRow("Open Veyra fast", "How to") {
@@ -535,6 +535,15 @@ class MenuActivity : Activity() {
         val locked = (prefs.s("blocked") ?: "").split(",").count { it.isNotBlank() }
         if (locked > 0) addRow("Locked lenses", "$locked hidden · tap to re-check") {
             prefs.setS("blocked", null); prefs.setB("lensesChanged", true); render()
+        }
+
+        body.addView(sectionTitle("Help"))
+        addRow("Send problem report", "Share") {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Veyra problem report")
+                putExtra(Intent.EXTRA_TEXT, AppLog.report(this@MenuActivity))
+            }, "Send problem report"))
         }
 
         body.addView(sectionTitle("About"))

@@ -304,7 +304,20 @@ class BorderEditActivity : Activity() {
                     val saved = Pipeline.saveJpeg(this, out, newName, bytes, meta, 95)
                     if (saved != null) "Saved $newName.jpg" else "Could not save"
                 }
-            } catch (e: Throwable) { "Could not save: " + (e.message ?: "out of memory") }
+            } catch (e: OutOfMemoryError) {
+                AppLog.add("border save OOM, retrying smaller")
+                try {
+                    val bytes = contentResolver.openInputStream(u)?.use { it.readBytes() }
+                    val small = bytes?.let { Pipeline.decode(it, Pipeline.safePx / 2) }
+                    if (small == null) "Not enough memory on this phone" else {
+                        val out = Stamp.border(small, c, c.rightText(recipeName, exposure))
+                        val r = RecipeStore(this).current()
+                        val newName = name.substringBeforeLast('.') + "_border_" + SimpleDateFormat("HHmmss", Locale.US).format(Date())
+                        if (Pipeline.saveJpeg(this, out, newName, bytes, ShotMeta(r, 1f, 0, false, 0, ExifInterface.ORIENTATION_NORMAL), 95) != null)
+                            "Saved $newName.jpg (smaller size)" else "Could not save"
+                    }
+                } catch (e2: Throwable) { AppLog.add("border save failed", e2); "Could not save: not enough memory" }
+            } catch (e: Throwable) { AppLog.add("border save failed", e); "Could not save: " + (e.message ?: "error") }
             ui.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); finish() }
         }
     }

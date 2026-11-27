@@ -76,10 +76,18 @@ object Pipeline {
         if (meta.stamp) try { Stamp.date(out) } catch (e: Throwable) { }
         val cfg = meta.border
         if (cfg != null) {
-            try {
-                val b = Stamp.border(out, cfg, cfg.rightText(meta.recipe.name, meta.exposure))
-                if (b !== out) { out.recycle(); out = b }
-            } catch (e: Throwable) { }
+            // Very large photos: if memory runs out, shrink a little and try again instead of skipping the border.
+            for (attempt in 0..2) {
+                try {
+                    val b = Stamp.border(out, cfg, cfg.rightText(meta.recipe.name, meta.exposure))
+                    if (b !== out) { out.recycle(); out = b }
+                    break
+                } catch (e: OutOfMemoryError) {
+                    AppLog.add("border OOM at ${out.width}x${out.height}, shrinking")
+                    val s = Bitmap.createScaledBitmap(out, (out.width * 0.7f).toInt(), (out.height * 0.7f).toInt(), true)
+                    if (s !== out) { out.recycle(); out = s }
+                } catch (e: Throwable) { AppLog.add("border failed", e); break }
+            }
         }
         return out
     }
