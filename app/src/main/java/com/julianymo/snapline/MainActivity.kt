@@ -89,7 +89,10 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private lateinit var dialScroll: HorizontalScrollView
     private lateinit var dialRow: LinearLayout
     private lateinit var lensRow: LinearLayout
-    private lateinit var uRow: LinearLayout
+    private lateinit var amRow: LinearLayout
+    private lateinit var drivePanel: LinearLayout
+    private val auto get() = prefs.b("auto", true)
+    private var lastVals = arrayOf("", "", "", "")
     private lateinit var thumb: ImageView
     private lateinit var shutter: ShutterButton
     private lateinit var recipeBtn: TextView
@@ -256,10 +259,15 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         s.mfDiopter = prefs.f("mf", 0f)
         s.aperture = prefs.f("ap", 0f)
         s.meter = prefs.i("meter", 0)
+        if (auto) {
+            // Auto: the camera decides everything; aperture stays at the lens's own default.
+            s.mode = 0; s.focusMode = 1; s.iso = 0; s.aperture = 0f
+        }
     }
 
     private fun saveSettings() {
         val s = cam.s
+        if (auto) { prefs.setF("ev", s.ev); return }
         prefs.setI("mode", s.mode)
         prefs.setI("shIdx", SHUTTERS.indexOfFirst { it == s.shutterNs }.coerceAtLeast(0))
         prefs.setI("iso", s.iso)
@@ -371,6 +379,13 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             visibility = View.GONE
         }
         vf.addView(stripScroll, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        drivePanel = vbox().apply {
+            background = roundBg(0xF2141416.toInt(), dp(18).toFloat())
+            setPadding(dp(14), dp(12), dp(14), dp(14))
+            visibility = View.GONE
+            isClickable = true
+        }
+        vf.addView(drivePanel, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
@@ -418,8 +433,8 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
         lensRow = hbox().apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(2)) }
         controls.addView(lensRow, lp(MATCH, WRAP))
-        uRow = hbox().apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(2)) }
-        controls.addView(uRow, lp(MATCH, WRAP))
+        amRow = hbox().apply { gravity = Gravity.CENTER; setPadding(dp(16), dp(6), dp(16), dp(2)) }
+        controls.addView(amRow, lp(MATCH, WRAP))
 
         // shutter row
         val bottom = hbox().apply { setPadding(dp(30), dp(6), dp(30), dp(14)) }
@@ -465,7 +480,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     }
 
     private fun refreshAll() {
-        refreshTop(); refreshReads(); refreshLensRow(); refreshURow(); refreshFocus(); updateFrame()
+        refreshTop(); refreshReads(); refreshLensRow(); refreshAmRow(); refreshFocus(); updateFrame()
         ruler.current = focal
         if (dialKey >= 0) buildDial(dialKey)
     }
@@ -474,6 +489,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val l = cam.lens ?: LensScanner.lensFor(lenses, focal)
         if (l != null && !l.manualOk && cam.s.mode >= 2) cam.s.mode = 1
         modeBtn.text = MODES[cam.s.mode.coerceIn(0, 4)]
+        modeBtn.visibility = if (auto) View.GONE else View.VISIBLE
         ratioBtn.text = Opt.RATIO_NAMES[prefs.i("ratio", 0).coerceIn(0, 3)]
         val nd = Opt.ND_STOPS[prefs.i("nd", 0).coerceIn(0, Opt.ND_STOPS.size - 1)]
         ndBtn.text = if (nd > 0) "ND$nd" else "ND"
@@ -481,9 +497,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val drive = prefs.i("drive", 0)
         fileTv.text = (if (cam.hiResActive) "${cam.lens?.mp ?: ""}MP " else "") +
             (if (cam.rawActive) "RAW+JPG" else "JPG") +
-            when (drive) { 1 -> " · INT"; 2 -> " · MULTI"; 3 -> " · BKT"; 4 -> " · RCP×3"; else -> "" } +
-            Opt.METER_TAGS[cam.s.meter.coerceIn(0, 3)] +
-            (Opt.TIMERS[prefs.i("timer", 0).coerceIn(0, 2)].let { if (it > 0) " · ${it}s" else "" })
+            Opt.METER_TAGS[cam.s.meter.coerceIn(0, 3)]
         val lens = LensScanner.lensFor(lenses, focal)
         if (lens != null) {
             val crop = focal > lens.eq + 1
@@ -507,7 +521,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val ap = l?.apertures ?: FloatArray(0)
         val apTxt = when {
             ap.size > 1 -> String.format(Locale.US, "F%.1f", if (s.aperture > 0f) s.aperture else ap[0])
-            prefs.f("bokehF", 0f) > 0f -> String.format(Locale.US, "F%.1f·look", prefs.f("bokehF", 0f))
+            !auto && prefs.f("bokehF", 0f) > 0f -> String.format(Locale.US, "F%.1f·look", prefs.f("bokehF", 0f))
             ap.size == 1 -> String.format(Locale.US, "F%.1f", ap[0])
             else -> "—"
         }
@@ -517,8 +531,10 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val evTxt = String.format(Locale.US, "%+.1f", s.ev)
         val heads = arrayOf("SHUTTER", "APERTURE", "ISO", "EV")
         val vals = arrayOf(shutterTxt, apTxt, isoTxt, evTxt)
+        lastVals = vals
         for (i in 0..3) {
-            val col = if (dialKey == i || i == 1) C.AMBER else if (i == 0 && manual) C.TEXT else C.TEXT
+            val locked = auto && i != 3
+            val col = if (locked) C.DIM2 else if (dialKey == i || i == 1) C.AMBER else C.TEXT
             reads[i]?.text = readText(heads[i], vals[i], col)
             reads[i]?.background = if (dialKey == i) roundBg(C.CARD2, dp(10).toFloat(), dp(1), C.AMBER) else null
         }
@@ -540,21 +556,118 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             contentDescription = "Focus mode"
             setOnClickListener { cycleFocusMode() }
         }
-        lensRow.addView(fm); fm.margin(this, l = 6)
+        if (!auto) { lensRow.addView(fm); fm.margin(this, l = 6) }
     }
 
-    private fun refreshURow() {
-        uRow.removeAllViews()
-        for (i in 1..3) {
-            val r = store.byId(store.slot(i))
-            val on = r != null && r.id == store.currentId
-            val p = pill("U$i · " + (r?.name ?: "empty"), on) {
-                if (r != null) applyRecipe(r, true) else toast("Assign a recipe to U$i in the recipe editor")
-            }
-            p.textSize = 11f
-            if (r == null) p.alpha = 0.5f
-            uRow.addView(p); p.margin(this, l = 3, r = 3)
+    /** AUTO | MANUAL switch and the Drive button. */
+    private fun refreshAmRow() {
+        amRow.removeAllViews()
+        val seg = hbox().apply {
+            background = roundBg(C.CARD, dp(20).toFloat(), dp(1), 0xFF2C2C2E.toInt())
+            setPadding(dp(3), dp(3), dp(3), dp(3))
         }
+        for ((i, name) in listOf("AUTO", "MANUAL").withIndex()) {
+            val on = (i == 0) == auto
+            val b = label(name, 12f, if (on) C.BG else C.DIM, mono = true, bold = true).apply {
+                gravity = Gravity.CENTER
+                letterSpacing = 0.06f
+                background = if (on) roundBg(C.AMBER, dp(17).toFloat()) else null
+                setOnClickListener { setAuto(i == 0) }
+            }
+            seg.addView(b, lp(0, dp(36), 1f))
+        }
+        amRow.addView(seg, lp(0, WRAP, 1f))
+        val active = Drive.current(prefs) != 0
+        val drive = label("⧉  " + Drive.short(prefs), 12f, if (active) C.BG else C.TEXT, mono = true, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), 0, dp(14), 0)
+            minWidth = dp(116)
+            background = roundBg(if (active) C.AMBER else C.CARD, dp(21).toFloat(), dp(1), if (active) C.AMBER else C.LINE)
+            contentDescription = "Drive mode: " + Drive.NAMES[Drive.current(prefs)]
+            setOnClickListener { toggleDrivePanel() }
+        }
+        amRow.addView(drive, lp(WRAP, dp(42))); drive.margin(this, l = 8)
+    }
+
+    private fun setAuto(on: Boolean) {
+        if (on == auto) return
+        if (!on) prefs.setB("auto", false) else { saveSettings(); prefs.setB("auto", true) }
+        closeDial()
+        loadSettings()
+        if (!on && cam.s.mode >= 2) cam.s.shutterNs = nearestShutter(meterExp)
+        cam.update()
+        refreshAll()
+        status(if (on) "AUTO · the camera sets everything" else "MANUAL · full control", 1200)
+    }
+
+    private fun toggleDrivePanel() {
+        if (drivePanel.visibility == View.VISIBLE) { drivePanel.visibility = View.GONE; return }
+        stripScroll.visibility = View.GONE
+        buildDrivePanel()
+        drivePanel.visibility = View.VISIBLE
+    }
+
+    private fun buildDrivePanel() {
+        drivePanel.removeAllViews()
+        val head = hbox()
+        val t = vbox()
+        t.addView(label("Drive mode", 16f, bold = true))
+        t.addView(label("Pick one, then press the shutter", 11f, C.DIM))
+        head.addView(t, lp(0, WRAP, 1f))
+        head.addView(label("✕", 16f, C.TEXT).apply {
+            gravity = Gravity.CENTER; contentDescription = "Close"
+            background = roundBg(0, dp(22).toFloat(), dp(1), C.LINE)
+            setOnClickListener { drivePanel.visibility = View.GONE }
+        }, lp(dp(44), dp(44)))
+        drivePanel.addView(head, lp(MATCH, WRAP))
+
+        val cur = Drive.current(prefs)
+        for (rowIdx in 0..1) {
+            val line = hbox()
+            for (k in rowIdx * 3 until rowIdx * 3 + 3) {
+                val on = k == cur
+                val card = vbox().apply {
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    background = roundBg(if (on) C.AMBER else C.CARD2, dp(12).toFloat(), dp(1), if (on) C.AMBER else 0xFF2C2C2E.toInt())
+                    setOnClickListener { Drive.set(prefs, k); buildDrivePanel(); refreshAmRow(); refreshTop() }
+                }
+                card.addView(label(Drive.NAMES[k], 13f, if (on) C.BG else C.TEXT, bold = true))
+                card.addView(label(Drive.DESCS[k], 10f, if (on) 0xFF3A2A0C.toInt() else C.DIM2).apply { maxLines = 2 })
+                line.addView(card, lp(0, dp(64), 1f)); card.margin(this, l = 3, r = 3)
+            }
+            drivePanel.addView(line, lp(MATCH, WRAP)); line.margin(this, t = 8)
+        }
+
+        fun quick(title: String, key: String, def: Int, labels: List<String>) {
+            val row = hbox().apply {
+                background = roundBg(C.CARD2, dp(12).toFloat())
+                setPadding(dp(10), dp(6), dp(6), dp(6))
+            }
+            row.addView(label(title, 12f, 0xFFCFCFCF.toInt()), lp(0, WRAP, 1f))
+            val v = prefs.i(key, def)
+            for (i in labels.indices) {
+                if (key == "timer" && i == 0) continue
+                val p = pill(labels[i], v == i) { prefs.setI(key, i); buildDrivePanel(); refreshAmRow() }
+                p.textSize = 11f; p.minWidth = dp(40); p.minHeight = dp(32)
+                row.addView(p); p.margin(this, l = 3)
+            }
+            drivePanel.addView(row, lp(MATCH, WRAP)); row.margin(this, t = 8)
+        }
+        when (cur) {
+            1 -> {
+                quick("Every", "intSec", 2, Opt.INTERVALS.map { "${it}s" })
+                quick("Shots", "intShots", 2, Opt.INTERVAL_SHOTS.map { it.toString() })
+            }
+            2 -> quick("Shots to layer", "multiN", 1, Opt.MULTI_SHOTS.map { it.toString() })
+            5 -> quick("Delay", "timer", 2, listOf("Off", "2s", "10s"))
+        }
+
+        val btns = hbox()
+        val more = pill("More settings", false, mono = false) { startActivity(Intent(this, DriveActivity::class.java)) }
+        val done = pill("Done", true, mono = false) { drivePanel.visibility = View.GONE }
+        btns.addView(more, lp(0, dp(44), 1f)); more.margin(this, r = 4)
+        btns.addView(done, lp(0, dp(44), 1f)); done.margin(this, l = 4)
+        drivePanel.addView(btns, lp(MATCH, WRAP)); btns.margin(this, t = 12)
     }
 
     private fun refreshFocus() {
@@ -656,6 +769,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
     private fun toggleDial(i: Int) {
         if (dialKey == i) { closeDial(); return }
+        if (auto && i != 3) { toast("Automatic in AUTO · switch to MANUAL to change"); return }
         val l = cam.lens ?: LensScanner.lensFor(lenses, focal)
         if ((i == 0 || i == 2) && l?.manualOk != true) { toast("This camera doesn't allow manual shutter / ISO"); return }
 
@@ -779,6 +893,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
     private fun onViewfinderTap(x: Float, y: Float) {
         if (stripScroll.visibility == View.VISIBLE) { stripScroll.visibility = View.GONE; return }
+        if (drivePanel.visibility == View.VISIBLE) { drivePanel.visibility = View.GONE; return }
         if (prefs.b("touchShoot", false)) {
             if (cam.s.focusMode == 1) { focusAt(x, y); ui.postDelayed({ shoot() }, 650) } else shoot()
             return
@@ -810,7 +925,6 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         gl.grain = r.grain * 0.035f
         val slot = store.slotOf(r.id)
         recipeChip.text = (if (slot > 0) "U$slot  " else "") + r.name + "  ▾"
-        refreshURow()
         if (stripScroll.visibility == View.VISIBLE) buildStrip()
         if (announce) status(r.name, 900)
     }
@@ -826,6 +940,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private fun toggleStrip() {
         if (stripScroll.visibility == View.VISIBLE) { stripScroll.visibility = View.GONE; return }
         buildStrip()
+        drivePanel.visibility = View.GONE
         stripScroll.visibility = View.VISIBLE
     }
 
@@ -840,7 +955,8 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             }
             card.addView(SwatchView(this, Look.swatches(r)), lp(dp(96), dp(56)))
             card.addView(label(r.name, 11f, C.TEXT, bold = true).apply { setPadding(0, dp(5), 0, 0); maxWidth = dp(96); maxLines = 1 })
-            card.addView(label(BASES[r.base], 9f, C.DIM, mono = true).apply { maxWidth = dp(96); maxLines = 1 })
+            val slot = store.slotOf(r.id)
+            card.addView(label(BASES[r.base] + if (slot > 0) "  · U$slot" else "", 9f, if (slot > 0) C.AMBER else C.DIM, mono = true).apply { maxWidth = dp(96); maxLines = 1 })
             strip.addView(card); card.margin(this, r = 8)
         }
         val edit = pill("Edit", false, mono = false) {
@@ -863,13 +979,14 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
     private fun meta(): ShotMeta {
         val l = LensScanner.lensFor(lenses, focal)
-        val bokeh = if (l != null && l.apertures.size <= 1) prefs.f("bokehF", 0f) else 0f
+        val bokeh = if (!auto && l != null && l.apertures.size <= 1) prefs.f("bokehF", 0f) else 0f
         return ShotMeta(
             store.current(), cropK(), prefs.i("ratio", 0), false, focal,
             Pipeline.exifFromDegrees(jpegOri()),
             bokehF = bokeh,
             stamp = prefs.b("stamp", false),
-            border = prefs.i("border", 0),
+            border = if (prefs.b("borderOn", false)) BorderCfg.from(prefs.s("borderCfg")) else null,
+            exposure = "${focal}mm ${lastVals[1].removeSuffix("·look")} ${lastVals[0]} ISO${lastVals[2].removePrefix("A")}",
             location = if (prefs.b("gps", false)) Geo.latest else null,
         )
     }

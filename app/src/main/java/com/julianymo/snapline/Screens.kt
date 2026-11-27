@@ -445,6 +445,8 @@ class MenuActivity : Activity() {
         render()
     }
 
+    override fun onResume() { super.onResume(); render() }
+
     private fun cycle(key: String, def: Int, size: Int) { prefs.setI(key, (prefs.i(key, def) + 1) % size); render() }
     private fun flip(key: String, def: Boolean) { prefs.setB(key, !prefs.b(key, def)); render() }
     private fun onOff(v: Boolean) = if (v) "On" else "Off"
@@ -467,7 +469,10 @@ class MenuActivity : Activity() {
         if (hiResLens != null) addRow("Full resolution (${hiResLens.mp}MP)", if (prefs.b("hiRes", false)) "On · main camera, no RAW" else "Off · 12MP", prefs.b("hiRes", false)) { flip("hiRes", false) }
         else addRow("Full resolution", "Not offered by this phone") { }
         addRow("Date stamp", onOff(prefs.b("stamp", false)), prefs.b("stamp", false)) { flip("stamp", false) }
-        addRow("Border", Opt.BORDERS[prefs.i("border", 0)], prefs.i("border", 0) > 0) { cycle("border", 0, Opt.BORDERS.size) }
+        val bOn = prefs.b("borderOn", false)
+        addRow("Border", if (bOn) BorderCfg.STYLES[BorderCfg.from(prefs.s("borderCfg")).style] + " · on" else "Off · edit", bOn) {
+            startActivity(Intent(this, BorderEditActivity::class.java))
+        }
         val bf = prefs.f("bokehF", 0f)
         addRow("Aperture look (blur)", if (bf == 0f) "Off" else String.format(Locale.US, "F%.1f", bf), bf > 0f) {
             val i = Opt.BOKEH_F.indexOfFirst { Math.abs(it - bf) < 0.01f }
@@ -482,16 +487,10 @@ class MenuActivity : Activity() {
         addRow("Snap focus distance", Opt.snapName(Opt.SNAP_M[prefs.i("snap", 2)]), true) { cycle("snap", 2, Opt.SNAP_M.size) }
 
         body.addView(sectionTitle("Drive"))
-        val drive = prefs.i("drive", 0)
-        addRow("Drive mode", Opt.DRIVES[drive], drive > 0) { cycle("drive", 0, Opt.DRIVES.size) }
-        addRow("Interval", "${Opt.INTERVALS[prefs.i("intSec", 2)]}s") { cycle("intSec", 2, Opt.INTERVALS.size) }
-        addRow("Interval shots", Opt.INTERVAL_SHOTS[prefs.i("intShots", 2)].toString()) { cycle("intShots", 2, Opt.INTERVAL_SHOTS.size) }
-        addRow("Multi-exposure shots", Opt.MULTI_SHOTS[prefs.i("multiN", 1)].toString()) { cycle("multiN", 1, Opt.MULTI_SHOTS.size) }
-        val tm = Opt.TIMERS[prefs.i("timer", 0)]
-        addRow("Self-timer", if (tm == 0) "Off" else "${tm}s", tm > 0) { cycle("timer", 0, Opt.TIMERS.size) }
+        addRow("Drive mode", Drive.NAMES[Drive.current(prefs)], Drive.current(prefs) != 0) {
+            startActivity(Intent(this, DriveActivity::class.java))
+        }
         addRow("Touch shutter", onOff(prefs.b("touchShoot", false)), prefs.b("touchShoot", false)) { flip("touchShoot", false) }
-        body.addView(label("Interval composite keeps the brightest pixels of every frame (star and light trails — use a tripod). " +
-            "Multi-exposure averages 2–9 shots, showing earlier shots on the viewfinder; hold the shutter to cancel.", 11f, C.DIM2).apply { setPadding(0, dp(6), 0, 0) })
 
         body.addView(sectionTitle("Display & controls"))
         addRow("Electronic level", onOff(prefs.b("level", true)), prefs.b("level", true)) { flip("level", true) }

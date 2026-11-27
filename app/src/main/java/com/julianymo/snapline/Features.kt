@@ -186,28 +186,102 @@ object Stamp {
         c.drawText(text, bmp.width - long * 0.04f, bmp.height - long * 0.04f, p)
     }
 
-    /** kind: 1 white, 2 black, 3 film (black with recipe name). Returns a new, larger bitmap. */
-    fun border(bmp: Bitmap, kind: Int, recipe: String, focal: Int): Bitmap {
-        val pad = (min(bmp.width, bmp.height) * 0.04f).toInt().coerceAtLeast(8)
-        val bottom = if (kind == 3) (pad * 2.4f).toInt() else pad
-        val out = Bitmap.createBitmap(bmp.width + pad * 2, bmp.height + pad + bottom, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        c.drawColor(when (kind) { 1 -> Color.WHITE; 2 -> Color.BLACK; else -> 0xFF111111.toInt() })
-        c.drawBitmap(bmp, pad.toFloat(), pad.toFloat(), null)
-        if (kind == 3) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = C.AMBER
-                textSize = bottom * 0.36f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    /** Draws a border from [cfg]. Returns a new, larger bitmap (or the same one when there's nothing to add). */
+    fun border(bmp: Bitmap, cfg: BorderCfg, right: String): Bitmap {
+        val w = bmp.width; val h = bmp.height
+        val m = min(w, h).toFloat()
+        val pad = (m * floatArrayOf(0f, 0.015f, 0.035f, 0.06f, 0.045f)[cfg.style.coerceIn(0, 4)]).toInt()
+        val left = listOfNotNull(if (cfg.veyra) "VEYRA" else null, if (cfg.showHandle && cfg.handle.isNotBlank()) cfg.handle else null).joinToString("   ")
+        val anyText = cfg.style > 0 && (left.isNotEmpty() || right.isNotEmpty())
+        val strip = when {
+            cfg.style == 4 -> (m * 0.16f).toInt()
+            anyText -> (m * 0.06f).toInt()
+            else -> 0
+        }
+        if (cfg.style == 0 && cfg.size == 0) return bmp
+        var W = w + pad * 2
+        var H = h + pad * 2 + strip
+        when (cfg.size) {
+            1 -> { val sq = max(W, H); W = sq; H = sq }
+            2 -> {
+                W = max(W, Math.ceil(H * 0.8).toInt())
+                H = max(H, Math.ceil(W * 1.25).toInt())
+                W = max(W, Math.ceil(H * 0.8).toInt())
             }
-            val y = bmp.height + pad + bottom * 0.62f
-            c.drawText("VEYRA", pad.toFloat(), y, p)
-            p.color = 0xFFCFCFCF.toInt(); p.textAlign = Paint.Align.RIGHT
-            p.typeface = Typeface.MONOSPACE
-            c.drawText("$recipe · ${focal}mm", (out.width - pad).toFloat(), y, p)
+        }
+        val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(cfg.color)
+        val x = (W - w) / 2f
+        val y = if (cfg.size == 0) pad.toFloat() else max(pad.toFloat(), (H - strip - h) / 2f)
+        c.drawBitmap(bmp, x, y, null)
+        if (anyText) {
+            val lum = (0.299f * Color.red(cfg.color) + 0.587f * Color.green(cfg.color) + 0.114f * Color.blue(cfg.color)) / 255f
+            val dark = lum < 0.5f
+            val textCol = if (dark) 0xFFCFCFCF.toInt() else 0xFF3A3A3A.toInt()
+            val accent = if (dark) C.AMBER else 0xFF9A5A10.toInt()
+            var fs = if (cfg.style == 4) strip * 0.26f else strip * 0.42f
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = fs; typeface = Typeface.MONOSPACE }
+            val avail = W - pad * 2 - fs * 2
+            val need = p.measureText(left) + p.measureText(right)
+            if (need > avail && need > 0) { fs *= avail / need; p.textSize = fs }
+            val areaTop = y + h
+            val base = areaTop + (H - areaTop) / 2f + fs * 0.35f
+            val lx = x.coerceAtLeast(pad.toFloat())
+            val rx = (x + w).coerceAtMost((W - pad).toFloat())
+            if (left.isNotEmpty()) {
+                p.color = accent; p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); p.textAlign = Paint.Align.LEFT
+                c.drawText(left, lx, base, p)
+            }
+            if (right.isNotEmpty()) {
+                p.color = textCol; p.typeface = Typeface.MONOSPACE; p.textAlign = Paint.Align.RIGHT
+                c.drawText(right, rx, base, p)
+            }
         }
         return out
     }
+}
+
+/** Border settings: style, colour, text and size. Stored as JSON. */
+data class BorderCfg(
+    var style: Int = 4,              // 0 none, 1 thin, 2 medium, 3 thick, 4 instant
+    var color: Int = Color.WHITE,
+    var recipe: Boolean = true,
+    var settings: Boolean = true,
+    var date: Boolean = false,
+    var showHandle: Boolean = false,
+    var handle: String = "",
+    var veyra: Boolean = true,
+    var size: Int = 0,               // 0 original, 1 square, 2 4:5
+) {
+    fun toJson(): String = org.json.JSONObject()
+        .put("style", style).put("color", color).put("recipe", recipe).put("settings", settings)
+        .put("date", date).put("showHandle", showHandle).put("handle", handle).put("veyra", veyra).put("size", size)
+        .toString()
+
+    /** Right-hand text: recipe · settings · date. */
+    fun rightText(recipe: String, exposure: String): String = listOfNotNull(
+        if (this.recipe) recipe else null,
+        if (settings && exposure.isNotBlank()) exposure else null,
+        if (date) SimpleDateFormat("''yy MM dd", Locale.US).format(Date()) else null,
+    ).joinToString("  ·  ")
+
+    companion object {
+        val COLORS = intArrayOf(Color.WHITE, 0xFF0A0A0A.toInt(), 0xFFF2EBDD.toInt(), 0xFF3A3A3C.toInt(), C.AMBER)
+        val COLOR_NAMES = listOf("White", "Black", "Cream", "Grey", "Amber")
+        val STYLES = listOf("None", "Thin", "Medium", "Thick", "Instant")
+        val SIZES = listOf("Original", "1:1 Square", "4:5 Portrait")
+
+        fun from(s: String?): BorderCfg = try {
+            val o = org.json.JSONObject(s ?: "")
+            BorderCfg(
+                o.optInt("style", 4), o.optInt("color", Color.WHITE), o.optBoolean("recipe", true),
+                o.optBoolean("settings", true), o.optBoolean("date", false), o.optBoolean("showHandle", false),
+                o.optString("handle", ""), o.optBoolean("veyra", true), o.optInt("size", 0)
+            )
+        } catch (e: Exception) { BorderCfg() }
+    }
+
 }
 
 // ───────────────────────── Frame alignment for ND stacks ─────────────────────────

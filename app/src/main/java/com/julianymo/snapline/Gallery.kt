@@ -163,6 +163,9 @@ class ViewerActivity : Activity() {
             }
             actions.addView(a, lp(0, dp(56), 1f)); a.margin(this, l = 3, r = 3)
         }
+        action("Border", C.AMBER) {
+            startActivity(Intent(this, BorderEditActivity::class.java).putExtra("uri", uri.toString()).putExtra("name", name))
+        }
         action("Share", C.TEXT) { share() }
         action("Edit in…", C.AMBER) { editIn() }
         action("Delete", C.RED) { confirmDelete() }

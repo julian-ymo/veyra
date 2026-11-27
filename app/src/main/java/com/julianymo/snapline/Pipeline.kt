@@ -33,7 +33,8 @@ data class ShotMeta(
     val dngOrientation: Int,
     val bokehF: Float = 0f,             // aperture blur look (0 = off)
     val stamp: Boolean = false,         // date stamp
-    val border: Int = 0,                // 0 off, 1 white, 2 black, 3 film
+    val border: BorderCfg? = null,      // null = no border
+    val exposure: String = "",          // e.g. "28mm F1.8 1/250 ISO200", for the border text
     val location: android.location.Location? = null,
 )
 
@@ -73,9 +74,10 @@ object Pipeline {
         }
         var out = bmp
         if (meta.stamp) try { Stamp.date(out) } catch (e: Throwable) { }
-        if (meta.border > 0) {
+        val cfg = meta.border
+        if (cfg != null) {
             try {
-                val b = Stamp.border(out, meta.border, meta.recipe.name, meta.focal)
+                val b = Stamp.border(out, cfg, cfg.rightText(meta.recipe.name, meta.exposure))
                 if (b !== out) { out.recycle(); out = b }
             } catch (e: Throwable) { }
         }
