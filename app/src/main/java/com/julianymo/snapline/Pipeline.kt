@@ -63,7 +63,7 @@ object Pipeline {
     /** Biggest photo we can safely hold in memory on this phone (we need about two copies at once). */
     val safePx: Long get() = (Runtime.getRuntime().maxMemory() / 10L).coerceIn(4_000_000L, 26_000_000L)
 
-    /** Largest single photo we try to process at full size (two copies + headroom), e.g. 50MP on a Fold 4. */
+    /** Largest single photo we try to process at full size (two copies + headroom), e.g. 50MP or 108MP sensors. */
     val bigPx: Long get() = (Runtime.getRuntime().maxMemory() / 9L).coerceIn(4_000_000L, 210_000_000L)
 
     /** Aperture blur, date stamp and border, after the recipe. May return a new bitmap (recycling the old). */

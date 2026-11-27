@@ -516,10 +516,13 @@ class MenuActivity : Activity() {
         body.addView(sectionTitle("Quick launch"))
         addRow("Open Veyra fast", "How to") {
             AlertDialog.Builder(this).setTitle("Open Veyra fast")
-                .setMessage("• Samsung: Settings → Advanced features → Side button → Double press → Open app → Veyra.\n\n" +
-                    "• Quick Settings: pull down twice, tap the pencil, drag the Veyra tile in.\n\n" +
-                    "• Lock screen: Veyra opens over the lock screen when started from the lock-screen camera shortcut (if your phone lets you pick the app).\n\n" +
-                    "• Long-press the Veyra icon for Recipes and Gallery shortcuts.")
+                .setMessage("Every phone is a little different — use whichever your phone has:\n\n" +
+                    "• Quick Settings tile (all phones, Android 7+): pull down the notification shade, tap the pencil / edit button, drag the Veyra tile in.\n\n" +
+                    "• App shortcuts: long-press the Veyra icon for Recipes and Gallery.\n\n" +
+                    "• Samsung: Settings → Advanced features → Side button → Double press → Open app → Veyra.\n\n" +
+                    "• Xiaomi / Redmi / POCO: Settings → Additional settings → Gesture shortcuts → Launch camera (where the phone allows another app).\n\n" +
+                    "• Pixel, Motorola, OnePlus and others: the double-press power gesture opens the default camera — Veyra works there when the phone lets you choose it as the camera app.\n\n" +
+                    "• Lock screen: Veyra opens over the lock screen when a lock-screen camera shortcut launches it.")
                 .setPositiveButton("OK", null).show()
         }
 

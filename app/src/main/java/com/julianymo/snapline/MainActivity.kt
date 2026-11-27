@@ -453,7 +453,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         bottom.addView(recipeBtn, lp(dp(52), dp(52)))
         controls.addView(bottom, lp(MATCH, WRAP))
 
-        // Unfolded Fold / tablet: viewfinder on the left, controls on the right.
+        // Tablets and unfolded foldables (any brand): viewfinder on the left, controls on the right.
         if (resources.configuration.smallestScreenWidthDp >= 600) {
             val body = hbox()
             body.addView(holder, lp(0, MATCH, 1f))
@@ -862,8 +862,10 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     // ───────────────────────── capture ─────────────────────────
 
     private fun jpegOri(): Int {
-        val so = cam.lens?.sensorOrientation ?: 90
-        return (so + deviceDeg) % 360
+        val l = cam.lens
+        val so = l?.sensorOrientation ?: 90
+        // Front cameras rotate the other way.
+        return if (l?.front == true) (so - deviceDeg + 360) % 360 else (so + deviceDeg) % 360
     }
 
     private fun meta(): ShotMeta {

@@ -20,6 +20,7 @@ data class Lens(
     val minFocus: Float,
     val ois: Boolean,
     val hiResOk: Boolean,
+    val front: Boolean = false,
     val sensorOrientation: Int,
 ) {
     var zoom: String = "1×"
@@ -48,6 +49,15 @@ object LensScanner {
                     val pc = try { cm.getCameraCharacteristics(pid) } catch (e: Exception) { continue }
                     make(id, pid, pc)?.let { found.add(it) }
                 }
+            }
+        }
+        // Some tablets and Chromebooks have no back camera: use the front or an external (USB) camera instead.
+        if (found.isEmpty()) {
+            for (id in ids) {
+                val ch = try { cm.getCameraCharacteristics(id) } catch (e: Exception) { continue }
+                if (ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) continue
+                if (mainId == null) mainId = id
+                make(id, null, ch)?.let { found.add(it) }
             }
         }
         if (found.isEmpty()) return emptyList()
@@ -110,6 +120,7 @@ object LensScanner {
             hiResOk = Build.VERSION.SDK_INT >= 31 &&
                 caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR),
             sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
+            front = ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT,
         )
     }
 
