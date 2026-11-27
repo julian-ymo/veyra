@@ -171,8 +171,14 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         orientListener = object : OrientationEventListener(this) {
             override fun onOrientationChanged(o: Int) {
                 if (o == OrientationEventListener.ORIENTATION_UNKNOWN) return
+                // Only switch when the phone is clearly turned (within 30° of the new side), so
+                // tilting it back or holding it nearly flat doesn't flip the screen.
                 val d = ((o + 45) / 90 * 90) % 360
-                if (d != deviceDeg) { deviceDeg = d; onDeviceRotated() }
+                if (d == deviceDeg) return
+                val off = Math.abs(((o - d + 540) % 360) - 180)
+                if (off > 30) return
+                if (!uprightEnough) return
+                deviceDeg = d; onDeviceRotated()
             }
         }
         sensorMgr = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -1345,8 +1351,13 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         return super.onKeyDown(keyCode, event)
     }
 
+    /** False while the phone lies nearly flat (screen facing up or down): ignore turns then. */
+    @Volatile private var uprightEnough = true
+
     override fun onSensorChanged(e: SensorEvent) {
-        val ax = e.values[0]; val ay = e.values[1]
+        val ax = e.values[0]; val ay = e.values[1]; val az = e.values[2]
+        val g = Math.sqrt((ax * ax + ay * ay + az * az).toDouble())
+        uprightEnough = g > 0 && Math.abs(az) / g < 0.8
         val angle = Math.toDegrees(atan2(ax.toDouble(), ay.toDouble())).toFloat()
         val nearest = Math.round(angle / 90f) * 90f
         val residual = angle - nearest

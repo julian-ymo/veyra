@@ -507,6 +507,15 @@ class MenuActivity : Activity() {
         addRow("Focus peaking colour", Opt.PEAK_COLORS[prefs.i("peakCol", 0)]) { cycle("peakCol", 0, Opt.PEAK_COLORS.size) }
         val vr = prefs.i("vfRot", 0)
         addRow("Viewfinder rotation fix", if (vr == 0) "Off" else "${vr * 90}°", vr != 0) { cycle("vfRot", 0, 4) }
+        val perLens = getSharedPreferences("snapline", MODE_PRIVATE).all.keys.count { it.startsWith("vfRot_") }
+        addRow("Reset viewfinder rotation", if (vr != 0 || perLens > 0) "Reset all lenses" else "Normal", vr != 0 || perLens > 0) {
+            val sp = getSharedPreferences("snapline", MODE_PRIVATE)
+            val ed = sp.edit()
+            sp.all.keys.filter { it.startsWith("vfRot_") }.forEach { ed.remove(it) }
+            ed.putInt("vfRot", 0).apply()
+            Toast.makeText(this, "Viewfinder rotation back to normal", Toast.LENGTH_SHORT).show()
+            render()
+        }
         addRow("Volume keys", if (prefs.b("volShutter", true)) "Shutter" else "Volume", prefs.b("volShutter", true)) { flip("volShutter", true) }
 
         body.addView(label("Only use the rotation fix if the viewfinder looks sideways on your phone. If just one lens is sideways, long-press the focal-length label on the viewfinder (e.g. \"28mm · Main\") to turn that lens only.", 11f, C.DIM2).apply { setPadding(0, dp(6), 0, 0) })
