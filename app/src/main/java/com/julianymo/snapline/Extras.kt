@@ -255,7 +255,12 @@ class BorderEditActivity : Activity() {
         row.addView(sw)
         body.addView(row, lp(MATCH, WRAP)); row.margin(this, t = 16)
 
-        if (uri != null) body.addView(label("Save makes a new copy of this photo with the border; the original stays.", 11f, C.DIM2).apply { setPadding(0, dp(10), 0, 0) })
+        if (uri != null) {
+            val clean = ShotLog(this).get(name.substringBeforeLast('.')) != null && Originals.has(this, name.substringBeforeLast('.'))
+            body.addView(label("Save makes a new copy of this photo with the border; the original stays." +
+                if (clean) "" else "\nThis photo has no kept original, so if it already has a border the new one goes around it.",
+                11f, C.DIM2).apply { setPadding(0, dp(10), 0, 0) })
+        }
     }
 
     private fun update() {

@@ -190,6 +190,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         applyDisplayPrefs()
         applyRecipe(store.current(), false)
         refreshAll()
+        if (drivePanel.visibility == View.VISIBLE) buildDrivePanel()
         gl.onResume()
         orientListener?.enable()
         sensorMgr?.let { sm ->
@@ -594,7 +595,6 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         if (!on) prefs.setB("auto", false) else { saveSettings(); prefs.setB("auto", true) }
         closeDial()
         loadSettings()
-        if (!on && cam.s.mode >= 2) cam.s.shutterNs = nearestShutter(meterExp)
         cam.update()
         refreshAll()
         status(if (on) "AUTO · the camera sets everything" else "MANUAL · full control", 1200)
@@ -986,7 +986,8 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             bokehF = bokeh,
             stamp = prefs.b("stamp", false),
             border = if (prefs.b("borderOn", false)) BorderCfg.from(prefs.s("borderCfg")) else null,
-            exposure = "${focal}mm ${lastVals[1].removeSuffix("·look")} ${lastVals[0]} ISO${lastVals[2].removePrefix("A")}",
+            exposure = listOf("${focal}mm", lastVals[1].removeSuffix("·look").takeIf { it.startsWith("F") }, lastVals[0].takeIf { it.isNotBlank() },
+                lastVals[2].removePrefix("A").takeIf { it.isNotBlank() }?.let { "ISO$it" }).filterNotNull().joinToString(" "),
             location = if (prefs.b("gps", false)) Geo.latest else null,
         )
     }
