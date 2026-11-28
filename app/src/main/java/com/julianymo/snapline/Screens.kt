@@ -454,7 +454,7 @@ class MenuActivity : Activity() {
     private fun addRow(k: String, v: String, hi: Boolean = false, act: () -> Unit) {
         val r = row(k, v, hi, act)
         body.addView(r, lp(MATCH, WRAP))
-        body.addView(View(this).apply { setBackgroundColor(0xFF222224.toInt()) }, lp(MATCH, 1))
+        body.addView(View(this).apply { setBackgroundColor(0xFF1E1E1E.toInt()) }, lp(MATCH, 1))
     }
 
     private fun render() {

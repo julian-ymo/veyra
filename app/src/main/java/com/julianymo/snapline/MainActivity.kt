@@ -36,6 +36,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import java.text.SimpleDateFormat
@@ -443,13 +444,13 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         strip = hbox().apply { setPadding(dp(10), dp(10), dp(10), dp(10)) }
         stripScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            setBackgroundColor(0xEE141416.toInt())
+            setBackgroundColor(0xEE121212.toInt())
             addView(strip)
             visibility = View.GONE
         }
         vf.addView(stripScroll, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         drivePanel = vbox().apply {
-            background = roundBg(0xF2141416.toInt(), dp(18).toFloat())
+            background = roundBg(0xF2121212.toInt(), dp(18).toFloat())
             setPadding(dp(14), dp(12), dp(14), dp(14))
             visibility = View.GONE
             isClickable = true
@@ -536,11 +537,93 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
 
         // Same order in both layouts (top bar, viewfinder, controls, shutter); only the direction changes,
         // so the live viewfinder is never detached when the phone turns.
+        if (isTablet()) {
+            buildTablet(root, holder, bottom)
+            setContentView(root)
+            return
+        }
         root.addView(holder, lp(MATCH, 0, 1f))
         root.addView(controls, lp(MATCH, WRAP))
         root.addView(bottom, lp(MATCH, WRAP))
         setContentView(root)
         applyLayout()
+    }
+
+    /** Unfolded foldables and tablets: icon column | viewfinder + readouts + ruler + lenses | panel with
+     *  AUTO/MANUAL, Drive, an always-visible recipe list and the shutter. */
+    private fun isTablet() = resources.configuration.smallestScreenWidthDp >= 600
+
+    private lateinit var sideRecipes: LinearLayout
+
+    private fun buildTablet(root: LinearLayout, holder: FrameLayout, bottom: LinearLayout) {
+        isHoriz = true
+        root.orientation = LinearLayout.HORIZONTAL
+        // left icon column
+        topBar.orientation = LinearLayout.VERTICAL
+        topBar.gravity = Gravity.CENTER_HORIZONTAL
+        topBar.layoutParams = lp(dp(72), MATCH)
+        topBar.setPadding(dp(8), dp(16), dp(8), dp(16))
+        topSpacer.layoutParams = lp(1, 0, 1f)
+        fileTv.gravity = Gravity.CENTER
+        for (v in listOf(fileTv, ratioBtn, ndBtn, menuBtn)) v.margin(this, t = 10)
+
+        // centre column
+        val centre = vbox()
+        centre.addView(holder, lp(MATCH, 0, 1f))
+        centre.addView(rrRow, lp(MATCH, WRAP))
+        centre.addView(dialHolderV, lp(MATCH, dp(50)))
+        centre.addView(lensRow, lp(MATCH, WRAP))
+        centre.setPadding(0, dp(8), 0, dp(6))
+        root.addView(centre, lp(0, MATCH, 1f))
+
+        // right panel
+        val panel = vbox().apply {
+            setBackgroundColor(0xFF0A0A0A.toInt())
+            setPadding(dp(12), dp(14), dp(12), dp(10))
+        }
+        panel.addView(amRow, lp(MATCH, WRAP))
+        panel.addView(label("RECIPES", 11f, C.DIM2, bold = true).apply { letterSpacing = 0.1f; setPadding(dp(4), dp(14), 0, dp(6)) })
+        sideRecipes = vbox()
+        val sc = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(sideRecipes) }
+        panel.addView(sc, lp(MATCH, 0, 1f))
+        val links = hbox().apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4)) }
+        val all = pill("All recipes", false, mono = false) { startActivity(Intent(this, RecipesActivity::class.java)) }
+        val edit = pill("Edit", false, mono = false) {
+            startActivity(Intent(this, RecipeEditActivity::class.java).putExtra("id", store.currentId))
+        }
+        links.addView(all, lp(0, WRAP, 1f)); links.addView(edit, lp(0, WRAP, 1f)); edit.margin(this, l = 8)
+        panel.addView(links, lp(MATCH, WRAP))
+        recipeBtn.visibility = View.GONE
+        bottom.orientation = LinearLayout.HORIZONTAL
+        bottom.gravity = Gravity.CENTER
+        bottom.setPadding(dp(16), dp(8), dp(16), dp(6))
+        bSp1.layoutParams = lp(0, 1, 1f); bSp2.layoutParams = lp(0, 1, 1f)
+        panel.addView(bottom, lp(MATCH, WRAP))
+        root.addView(panel, lp(dp(300), MATCH))
+        for (t in reads) t?.textSize = 16f
+        refreshAmRow()
+    }
+
+    private fun buildSideRecipes() {
+        if (!::sideRecipes.isInitialized) return
+        sideRecipes.removeAllViews()
+        for (r in store.list) {
+            val on = r.id == store.currentId
+            val row = hbox().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                background = roundBg(if (on) C.CARD2 else 0, dp(10).toFloat(), dp(1), if (on) C.AMBER else 0)
+                setOnClickListener { applyRecipe(r, true) }
+            }
+            row.addView(SwatchView(this, Look.swatches(r)), lp(dp(44), dp(30)))
+            val txt = vbox().apply { setPadding(dp(10), 0, 0, 0) }
+            txt.addView(label(r.name, 13f, C.TEXT, bold = on).apply { maxLines = 1 })
+            txt.addView(label(BASES[r.base], 10f, C.DIM2, mono = true).apply { maxLines = 1 })
+            row.addView(txt, lp(0, WRAP, 1f))
+            val slot = store.slotOf(r.id)
+            if (slot > 0) row.addView(label("U$slot", 11f, C.AMBER, mono = true, bold = true))
+            sideRecipes.addView(row, lp(MATCH, WRAP)); row.margin(this, b = 4)
+        }
     }
 
     private fun refreshAll() {
@@ -629,7 +712,8 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
      *  Landscape (or tablets / unfolded foldables): the same pieces left to right, like the phone's own camera. */
     private fun applyLayout() {
         val cfg = resources.configuration
-        val horiz = cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || cfg.smallestScreenWidthDp >= 600
+        if (isTablet()) { refreshAmRow(); return }
+        val horiz = cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         isHoriz = horiz
         rootL.orientation = if (horiz) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
 
@@ -648,7 +732,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         controls.removeAllViews()
         val order = if (horiz) listOf(amRow, rrRow, dialHolderV, lensRow) else listOf(rrRow, dialHolderV, lensRow, amRow)
         for (v in order) controls.addView(v, if (v === dialHolderV) lp(MATCH, dp(50)) else lp(MATCH, WRAP))
-        controls.layoutParams = if (horiz) lp(dp(if (cfg.smallestScreenWidthDp >= 600) 380 else 264), MATCH) else lp(MATCH, WRAP)
+        controls.layoutParams = if (horiz) lp(dp(264), MATCH) else lp(MATCH, WRAP)
         if (horiz) controls.setPadding(dp(6), 0, dp(4), 0) else controls.setPadding(0, 0, 0, 0)
 
         bottomBar.orientation = if (horiz) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
@@ -684,7 +768,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         amRow.orientation = if (isHoriz) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         if (isHoriz) amRow.setPadding(dp(6), dp(4), dp(6), dp(6)) else amRow.setPadding(dp(16), dp(6), dp(16), dp(2))
         val seg = hbox().apply {
-            background = roundBg(C.CARD, dp(20).toFloat(), dp(1), 0xFF2C2C2E.toInt())
+            background = roundBg(C.CARD, dp(20).toFloat(), dp(1), 0xFF2A2A2A.toInt())
             setPadding(dp(3), dp(3), dp(3), dp(3))
         }
         for ((i, name) in listOf("AUTO", "MANUAL").withIndex()) {
@@ -749,11 +833,11 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
                 val on = k == cur
                 val card = vbox().apply {
                     setPadding(dp(8), dp(8), dp(8), dp(8))
-                    background = roundBg(if (on) C.AMBER else C.CARD2, dp(12).toFloat(), dp(1), if (on) C.AMBER else 0xFF2C2C2E.toInt())
+                    background = roundBg(if (on) C.AMBER else C.CARD2, dp(12).toFloat(), dp(1), if (on) C.AMBER else 0xFF2A2A2A.toInt())
                     setOnClickListener { Drive.set(prefs, k); buildDrivePanel(); refreshAmRow(); refreshTop() }
                 }
                 card.addView(label(Drive.NAMES[k], 13f, if (on) C.BG else C.TEXT, bold = true))
-                card.addView(label(Drive.DESCS[k], 10f, if (on) 0xFF3A2A0C.toInt() else C.DIM2).apply { maxLines = 2 })
+                card.addView(label(Drive.DESCS[k], 10f, if (on) 0xFF3A3A3A.toInt() else C.DIM2).apply { maxLines = 2 })
                 line.addView(card, lp(0, dp(64), 1f)); card.margin(this, l = 3, r = 3)
             }
             drivePanel.addView(line, lp(MATCH, WRAP)); line.margin(this, t = 8)
@@ -1093,6 +1177,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val slot = store.slotOf(r.id)
         recipeChip.text = (if (slot > 0) "U$slot  " else "") + r.name + "  ▾"
         if (stripScroll.visibility == View.VISIBLE) buildStrip()
+        buildSideRecipes()
         if (announce) status(r.name, 900)
     }
 

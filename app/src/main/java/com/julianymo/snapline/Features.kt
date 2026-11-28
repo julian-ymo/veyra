@@ -186,95 +186,91 @@ object Stamp {
         c.drawText(text, bmp.width - long * 0.04f, bmp.height - long * 0.04f, p)
     }
 
-    /** Draws a border from [cfg]. Returns a new, larger bitmap (or the same one when there's nothing to add). */
+    /** Draws a border from [cfg]. The finished picture is always 4:3 (3:4 for upright photos),
+     *  whatever ratio the photo was shot in. Style "None" leaves the photo as shot. */
     fun border(bmp: Bitmap, cfg: BorderCfg, right: String): Bitmap {
+        val style = cfg.style.coerceIn(0, 4)
+        if (style == 0) return bmp
         val w = bmp.width; val h = bmp.height
-        val m = min(w, h).toFloat()
-        val pad = (m * floatArrayOf(0f, 0.015f, 0.035f, 0.06f, 0.045f)[cfg.style.coerceIn(0, 4)]).toInt()
-        val handle = if (cfg.showHandle && cfg.handle.isNotBlank()) cfg.handle else ""
-        val left = (if (cfg.veyra) "VEYRA" else "") + handle
-        val anyText = cfg.style > 0 && (left.isNotEmpty() || right.isNotEmpty())
-        val strip = when {
-            cfg.style == 4 -> (m * 0.16f).toInt()
-            anyText -> (m * 0.06f).toInt()
-            else -> 0
-        }
-        if (cfg.style == 0 && cfg.size == 0) return bmp
-        var W = w + pad * 2
-        var H = h + pad * 2 + strip
-        when (cfg.size) {
-            1 -> { val sq = max(W, H); W = sq; H = sq }
-            2 -> {
-                W = max(W, Math.ceil(H * 0.8).toInt())
-                H = max(H, Math.ceil(W * 1.25).toInt())
-                W = max(W, Math.ceil(H * 0.8).toInt())
-            }
-        }
+        val tall = h > w
+        val a = if (tall) 1f else 4f / 3f
+        val b = if (tall) 4f / 3f else 1f
+        val handle = if (cfg.showHandle && cfg.handle.isNotBlank()) cfg.handle.trim() else ""
+        val anyText = cfg.veyra || handle.isNotEmpty() || right.isNotEmpty()
+        val pf = floatArrayOf(0f, 0.02f, 0.045f, 0.08f, 0.05f)[style]
+        val sf = when { style == 4 -> 0.15f; !anyText -> 0f; style == 1 -> 0.07f; else -> 0.09f }
+        // S = the frame's short side, chosen so the photo keeps its full resolution.
+        val S = max(w / (a - 2 * pf), h / (b - 2 * pf - sf))
+        val W = Math.ceil((a * S).toDouble()).toInt()
+        val H = Math.ceil((b * S).toDouble()).toInt()
+        val pad = S * pf; val strip = S * sf
         val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         c.drawColor(cfg.color)
         val x = (W - w) / 2f
-        val y = if (cfg.size == 0) pad.toFloat() else max(pad.toFloat(), (H - strip - h) / 2f)
+        val y = pad + max(0f, (H - pad * 2 - strip - h) / 2f)
         c.drawBitmap(bmp, x, y, null)
         if (anyText) {
             val lum = (0.299f * Color.red(cfg.color) + 0.587f * Color.green(cfg.color) + 0.114f * Color.blue(cfg.color)) / 255f
             val dark = lum < 0.5f
             val ink = if (dark) 0xFFF2F2F2.toInt() else 0xFF141414.toInt()
-            val soft = if (dark) 0xFFBDBDBD.toInt() else 0xFF555555.toInt()
-            val rightUp = right.uppercase(Locale.US)
-            var fs = if (cfg.style == 4) strip * 0.24f else strip * 0.40f
+            val soft = if (dark) 0xCCF2F2F2.toInt() else 0xCC141414.toInt()
+            val redBg = Color.red(cfg.color) > 180 && Color.green(cfg.color) < 110 && Color.blue(cfg.color) < 110
+            val dot = if (redBg) Color.WHITE else C.RED
+            // Text band = from the photo's bottom edge to the frame's bottom edge; text is centred in it
+            // and lines up with the photo's left and right edges.
+            val bandTop = y + h
+            val band = H - bandTop
+            val cap = floatArrayOf(0f, 0.07f, 0.10f, 0.12f, 0.15f)[style]
+            val u = min(band, S * cap)
+            var fsB = u * (if (style == 1) 0.36f else 0.30f)
+            var fsT = u * (if (style == 1) 0.26f else 0.20f)
             val brand = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.brand; letterSpacing = 0.06f; color = ink }
             val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; letterSpacing = 0.12f; color = soft; textAlign = Paint.Align.RIGHT }
-            fun widths(f: Float): Float {
-                brand.textSize = f * 1.05f; body.textSize = f * 0.62f
-                val logo = if (cfg.veyra) f * 1.25f + f * 0.45f else 0f
-                val word = if (cfg.veyra) brand.measureText("VEYRA") else 0f
-                val h = if (handle.isNotEmpty()) body.measureText("   " + handle.uppercase(Locale.US)) else 0f
-                return logo + word + h + f * 2f + body.measureText(rightUp)
+            val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; letterSpacing = 0.06f; color = soft }
+            val rightUp = right.uppercase(Locale.US)
+            fun need(): Float {
+                brand.textSize = fsB; body.textSize = fsT; hp.textSize = fsT
+                var n = 0f
+                if (cfg.veyra) n += fsB + fsB * 0.45f + brand.measureText("VEYRA")
+                if (handle.isNotEmpty()) n += (if (cfg.veyra) fsB * 0.6f else 0f) + hp.measureText(handle)
+                if (rightUp.isNotEmpty()) n += fsB + body.measureText(rightUp)
+                return n
             }
-            val avail = (W - pad * 2).toFloat()
-            var need = widths(fs)
-            if (need > avail && need > 0) { fs *= avail / need; need = widths(fs) }
-            val areaTop = y + h
-            val mid = areaTop + (H - areaTop) / 2f
-            val lx = x.coerceAtLeast(pad.toFloat())
-            val rx = (x + w).coerceAtMost((W - pad).toFloat())
-            var cx = lx
+            val avail = w.toFloat()
+            val n = need()
+            if (n > avail && n > 0f) { fsB *= avail / n; fsT *= avail / n; need() }
+            val mid = bandTop + band / 2f
+            // Centre caps on the middle line: cap height ≈ 0.72 em (Syncopate) / 0.73 em (Inter).
+            fun base(p: Paint) = mid + p.textSize * 0.36f
+            var cx = x
             if (cfg.veyra) {
-                val s = fs * 1.25f
-                Logo.draw(c, cx, mid - s / 2f, s, dark)
-                cx += s + fs * 0.45f
-                c.drawText("VEYRA", cx, mid + brand.textSize * 0.36f, brand)
-                cx += brand.measureText("VEYRA")
+                Logo.mark(c, cx, mid - fsB / 2f, fsB, ink, dot)
+                cx += fsB + fsB * 0.45f
+                c.drawText("VEYRA", cx, base(brand), brand)
+                cx += brand.measureText("VEYRA") + fsB * 0.6f
             }
-            if (handle.isNotEmpty()) {
-                val hp = Paint(body).apply { textAlign = Paint.Align.LEFT; color = ink }
-                c.drawText("   " + handle.uppercase(Locale.US), cx, mid + hp.textSize * 0.36f, hp)
-            }
-            if (rightUp.isNotEmpty()) c.drawText(rightUp, rx, mid + body.textSize * 0.36f, body)
+            if (handle.isNotEmpty()) c.drawText(handle, cx, base(hp), hp)
+            if (rightUp.isNotEmpty()) c.drawText(rightUp, x + w, base(body), body)
         }
         return out
     }
 }
 
-/** The app's V mark: rounded square, V stroke and amber dot. */
+/** The app's V mark. */
 object Logo {
-    fun draw(c: Canvas, x: Float, y: Float, size: Float, onDark: Boolean) {
-        val k = size / 108f
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.color = if (onDark) 0xFFF2F2F2.toInt() else 0xFF0B0B0C.toInt()
-        c.drawRoundRect(x, y, x + size, y + size, 24f * k, 24f * k, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 9f * k
-        p.strokeCap = Paint.Cap.ROUND
-        p.strokeJoin = Paint.Join.ROUND
-        p.color = if (onDark) 0xFF141414.toInt() else 0xFFEDEDED.toInt()
+    /** Bare V + dot (no tile), [size] tall, for borders. */
+    fun mark(c: Canvas, x: Float, y: Float, size: Float, ink: Int, dot: Int) {
+        val k = size / 50f
+        val ox = x - 29f * k; val oy = y - 29f * k
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 9f * k; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = ink
+        }
         val path = android.graphics.Path()
-        path.moveTo(x + 35f * k, y + 35.5f * k); path.lineTo(x + 54f * k, y + 72.5f * k); path.lineTo(x + 73f * k, y + 35.5f * k)
+        path.moveTo(ox + 35f * k, oy + 35.5f * k); path.lineTo(ox + 54f * k, oy + 72.5f * k); path.lineTo(ox + 73f * k, oy + 35.5f * k)
         c.drawPath(path, p)
-        p.style = Paint.Style.FILL
-        p.color = C.AMBER
-        c.drawCircle(x + 73f * k, y + 35.5f * k, 6f * k, p)
+        p.style = Paint.Style.FILL; p.color = dot
+        c.drawCircle(ox + 73f * k, oy + 35.5f * k, 6f * k, p)
     }
 }
 
@@ -316,8 +312,8 @@ data class BorderCfg(
     ).joinToString("  ·  ")
 
     companion object {
-        val COLORS = intArrayOf(Color.WHITE, 0xFF0A0A0A.toInt(), 0xFFF2EBDD.toInt(), 0xFF3A3A3C.toInt(), C.AMBER)
-        val COLOR_NAMES = listOf("White", "Black", "Cream", "Grey", "Amber")
+        val COLORS = intArrayOf(Color.WHITE, 0xFF0A0A0A.toInt(), 0xFFF2EBDD.toInt(), 0xFF2A2A2A.toInt(), 0xFFE0322A.toInt())
+        val COLOR_NAMES = listOf("White", "Black", "Cream", "Grey", "Red")
         val STYLES = listOf("None", "Thin", "Medium", "Thick", "Instant")
         val SIZES = listOf("Original", "1:1 Square", "4:5 Portrait")
 

@@ -4,8 +4,8 @@
         <item name="android:windowBackground">#FF000000</item>
         <item name="android:statusBarColor">#FF000000</item>
         <item name="android:navigationBarColor">#FF000000</item>
-        <item name="android:colorAccent">#FFE8A33D</item>
-        <item name="android:colorPrimary">#FF0B0B0C</item>
+        <item name="android:colorAccent">#FFF2F2F2</item>
+        <item name="android:colorPrimary">#FF000000</item>
         <item name="android:textColorPrimary">#FFEDEDED</item>
     </style>
 </resources>

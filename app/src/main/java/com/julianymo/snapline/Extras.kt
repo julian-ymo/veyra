@@ -85,11 +85,11 @@ class DriveActivity : Activity() {
                 val on = k == cur
                 val card = vbox().apply {
                     setPadding(dp(12), dp(10), dp(12), dp(10))
-                    background = roundBg(if (on) C.AMBER else C.CARD, dp(12).toFloat(), dp(1), if (on) C.AMBER else 0xFF2C2C2E.toInt())
+                    background = roundBg(if (on) C.AMBER else C.CARD, dp(12).toFloat(), dp(1), if (on) C.AMBER else 0xFF2A2A2A.toInt())
                     setOnClickListener { Drive.set(prefs, k); render() }
                 }
                 card.addView(label(Drive.NAMES[k], 14f, if (on) C.BG else C.TEXT, bold = true))
-                card.addView(label(Drive.DESCS[k], 11f, if (on) 0xFF3A2A0C.toInt() else C.DIM2))
+                card.addView(label(Drive.DESCS[k], 11f, if (on) 0xFF3A3A3A.toInt() else C.DIM2))
                 line.addView(card, lp(0, WRAP, 1f)); card.margin(this, l = 3, r = 3, b = 6)
             }
             body.addView(line, lp(MATCH, WRAP))
@@ -159,7 +159,7 @@ class BorderEditActivity : Activity() {
 
         preview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            background = roundBg(0xFF141416.toInt(), dp(12).toFloat())
+            background = roundBg(0xFF121212.toInt(), dp(12).toFloat())
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
         body.addView(preview, lp(MATCH, dp(300)))
@@ -225,7 +225,7 @@ class BorderEditActivity : Activity() {
         val handle = EditText(this).apply {
             setText(cfg.handle); setTextColor(C.TEXT); textSize = 14f; setSingleLine(); hint = "@yourname"
             setHintTextColor(C.DIM2)
-            background = roundBg(C.CARD, dp(10).toFloat(), dp(1), 0xFF2C2C2E.toInt())
+            background = roundBg(C.CARD, dp(10).toFloat(), dp(1), 0xFF2A2A2A.toInt())
             setPadding(dp(12), dp(8), dp(12), dp(8))
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) { cfg.handle = s?.toString() ?: ""; update() }
@@ -235,14 +235,8 @@ class BorderEditActivity : Activity() {
         }
         body.addView(handle, lp(MATCH, WRAP))
 
-        body.addView(sectionTitle("Size"))
-        val sizes = hbox()
-        for (i in BorderCfg.SIZES.indices) {
-            val p = pill(BorderCfg.SIZES[i], cfg.size == i, mono = false) { cfg.size = i; build(); update() }
-            p.textSize = 11f
-            sizes.addView(p, lp(0, WRAP, 1f)); p.margin(this, l = 2, r = 2)
-        }
-        body.addView(sizes, lp(MATCH, WRAP))
+        body.addView(sectionTitle("Border size"))
+        body.addView(label("Always 4:3 — upright photos get 3:4. The border fills the space around any shot ratio.", 12f, C.DIM2))
 
         val row = hbox().apply {
             background = roundBg(C.CARD, dp(12).toFloat())

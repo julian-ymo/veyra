@@ -12,16 +12,16 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 object C {
-    const val BG = 0xFF0B0B0C.toInt()
-    const val CARD = 0xFF161618.toInt()
-    const val CARD2 = 0xFF1C1C1E.toInt()
-    const val LINE = 0xFF3A3A3C.toInt()
+    const val BG = 0xFF000000.toInt()
+    const val CARD = 0xFF121212.toInt()
+    const val CARD2 = 0xFF1A1A1A.toInt()
+    const val LINE = 0xFF2A2A2A.toInt()
     const val TEXT = 0xFFEDEDED.toInt()
     const val DIM = 0xFFA8A8A8.toInt()
     const val DIM2 = 0xFF8E8E8E.toInt()
-    const val AMBER = 0xFFE8A33D.toInt()
-    const val GREEN = 0xFF3BE37A.toInt()
-    const val RED = 0xFFFF8A80.toInt()
+    const val AMBER = 0xFFF2F2F2.toInt()
+    const val GREEN = 0xFFFF3B30.toInt()
+    const val RED = 0xFFFF3B30.toInt()
 }
 
 const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
