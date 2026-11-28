@@ -43,8 +43,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         color = C.AMBER; style = Paint.Style.STROKE; strokeWidth = ctx.dp(1.5f).toFloat()
     }
     // Grid: a soft dark line under a brighter white one, so it shows on both bright and dark scenes.
-    private val gridShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x73000000; strokeWidth = ctx.dp(3f).toFloat() }
-    private val gridP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FFFFFF.toInt(); strokeWidth = ctx.dp(1.5f).toFloat() }
+    private val gridShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40000000; strokeWidth = ctx.dp(2f).toFloat() }
+    private val gridP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xBFFFFFFF.toInt(); strokeWidth = ctx.dp(1f).toFloat() }
     private val levelP = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = ctx.dp(2).toFloat(); style = Paint.Style.STROKE }
     private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(10).toFloat(); typeface = Typeface.MONOSPACE }
     private val afP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.GREEN; style = Paint.Style.STROKE; strokeWidth = ctx.dp(2).toFloat() }

@@ -469,6 +469,12 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
                 return false
             }
             override fun onSingleTapUp(e: MotionEvent): Boolean { onViewfinderTap(e.x, e.y); return true }
+            // Long-press: drop the tap-focus lock and go back to continuous AF.
+            override fun onLongPress(e: MotionEvent) {
+                if (cam.s.focusMode != 1 || overlay.afPoint == null) return
+                cam.clearTapFocus(); overlay.afPoint = null; overlay.invalidate()
+                status("Continuous AF", 900)
+            }
         })
         overlay.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
         holder.addView(vf, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
@@ -1000,7 +1006,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         prefs.setI("focal", f)
         ruler.current = f
         val need = LensScanner.lensFor(lenses, f)
-        if (need != null && need.key != cam.lens?.key) openCamera()
+        if (need != null && need.key != cam.lens?.key) { overlay.afPoint = null; overlay.invalidate(); openCamera() }
         refreshTop(); refreshLensRow(); refreshFocus(); updateFrame()
     }
 
@@ -1183,6 +1189,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val l = cam.lens ?: LensScanner.lensFor(lenses, focal)
         if ((l?.minFocus ?: 0f) <= 0f) { toast("This lens has fixed focus"); return }
         cam.s.focusMode = (cam.s.focusMode + 1) % 3
+        cam.clearTapFocus(); overlay.afPoint = null; overlay.invalidate()
         saveSettings(); cam.update(); refreshLensRow(); refreshFocus()
     }
 
@@ -1217,11 +1224,12 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val l = cam.lens ?: return
         overlay.afPoint = PointF(x, y); overlay.invalidate()
         var u = x / overlay.width; var v = y / overlay.height
-        // Undo the screen turn first, so the tap matches the phone's upright coordinates.
-        when (displayIdx()) {
-            1 -> { val t = u; u = 1f - v; v = t }
+        // Undo exactly the turn the viewfinder picture gets (screen rotation + any per-lens
+        // rotation fix), so the tapped spot matches the spot in the camera's own picture.
+        when (gl.rotFix) {
+            1 -> { val t = u; u = v; v = 1f - t }
             2 -> { u = 1f - u; v = 1f - v }
-            3 -> { val t = u; u = v; v = 1f - t }
+            3 -> { val t = u; u = 1f - v; v = t }
         }
         val (nx, ny) = when (l.sensorOrientation) {
             90 -> Pair(v, 1f - u)

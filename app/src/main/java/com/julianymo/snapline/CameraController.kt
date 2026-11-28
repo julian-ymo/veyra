@@ -98,6 +98,7 @@ class CameraController(ctx: Context, private val listener: Listener) {
             val token = ++openToken
             lens = l
             zoomFallback = false
+            afRegions = null      // a tap spot from another lens means nothing here
             metered = false
             meterFrames = 0
             isoMul = 1f
@@ -395,10 +396,14 @@ class CameraController(ctx: Context, private val listener: Listener) {
                     b.set(CaptureRequest.LENS_FOCUS_DISTANCE, s.mfDiopter.coerceIn(0f, minF))
                 }
                 else -> {
-                    b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                    afRegions?.let {
-                        b.set(CaptureRequest.CONTROL_AF_REGIONS, it)
-                        b.set(CaptureRequest.CONTROL_AE_REGIONS, it)
+                    // Continuous AF until you tap; a tap focuses once on that spot and holds it
+                    // (AUTO mode — many phones ignore tap regions in continuous mode).
+                    val tapped = afRegions
+                    b.set(CaptureRequest.CONTROL_AF_MODE,
+                        if (tapped != null) CaptureRequest.CONTROL_AF_MODE_AUTO else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                    if (tapped != null) {
+                        if (maxAf(l) > 0) b.set(CaptureRequest.CONTROL_AF_REGIONS, tapped)
+                        if (maxAe(l) > 0) b.set(CaptureRequest.CONTROL_AE_REGIONS, tapped)
                     }
                 }
             }
@@ -414,6 +419,25 @@ class CameraController(ctx: Context, private val listener: Listener) {
     }
 
     /** Tap to focus. nx, ny are 0..1 in sensor coordinates. */
+    private fun maxAf(l: Lens): Int = (physChars ?: chars)?.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+    private fun maxAe(l: Lens): Int = (physChars ?: chars)?.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
+
+    /** Back to continuous AF (after a tap lock), e.g. when the lens or focus mode changes. */
+    fun clearTapFocus() {
+        handler.post {
+            if (afRegions == null) return@post
+            afRegions = null
+            val b = previewBuilder ?: return@post
+            val ss = session ?: return@post
+            try {
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+                ss.capture(b.build(), null, handler)
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+                update()
+            } catch (e: Exception) { }
+        }
+    }
+
     fun tapFocus(nx: Float, ny: Float) {
         handler.post {
             val ch = chars ?: return@post
@@ -425,16 +449,21 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 max(act.left, cx - half), max(act.top, cy - half),
                 min(act.right, cx + half), min(act.bottom, cy + half)
             )
-            afRegions = arrayOf(MeteringRectangle(r, MeteringRectangle.METERING_WEIGHT_MAX))
+            afRegions = arrayOf(MeteringRectangle(r, MeteringRectangle.METERING_WEIGHT_MAX - 1))
             val b = previewBuilder ?: return@post
             val ss = session ?: return@post
             try {
+                // 1) cancel any earlier focus lock, 2) switch to single AF on the new spot and start it,
+                // 3) keep previewing with the trigger idle so the lock holds.
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+                ss.capture(b.build(), null, handler)
                 applySettings(b, false)
+                b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+                ss.setRepeatingRequest(b.build(), meterCb, handler)
                 b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
                 ss.capture(b.build(), null, handler)
                 b.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
-                ss.setRepeatingRequest(b.build(), meterCb, handler)
-            } catch (e: Exception) { }
+            } catch (e: Exception) { AppLog.add("tap focus failed: ${e.message}") }
         }
     }
 
