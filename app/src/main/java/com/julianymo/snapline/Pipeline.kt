@@ -65,7 +65,7 @@ object Pipeline {
     val safePx: Long get() = (Runtime.getRuntime().maxMemory() / 10L).coerceIn(4_000_000L, 26_000_000L)
 
     /** Largest single photo we try to process at full size (two copies + headroom), e.g. 50MP or 108MP sensors. */
-    val bigPx: Long get() = (Runtime.getRuntime().maxMemory() / 9L).coerceIn(4_000_000L, 210_000_000L)
+    val bigPx: Long get() = (Runtime.getRuntime().maxMemory() / 7L).coerceIn(4_000_000L, 210_000_000L)
 
     /** Aperture blur, date stamp and border, after the recipe. May return a new bitmap (recycling the old). */
     fun finish(bmp: Bitmap, meta: ShotMeta): Bitmap {
@@ -95,13 +95,27 @@ object Pipeline {
     fun decode(bytes: ByteArray, maxPx: Long = safePx): Bitmap? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        val full = o.outWidth.toLong() * o.outHeight
+        if (full <= 0L) return null
+        if (full <= maxPx) return try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 })
+        } catch (e: OutOfMemoryError) { null }
+        // Too big: shrink only as much as needed (not just by halves, which turns 50MP into 12MP).
         var ss = 1
-        while (o.outWidth.toLong() * o.outHeight / (ss * ss) > maxPx) ss *= 2
+        while (full / ((ss * 2L) * (ss * 2L)) >= maxPx) ss *= 2
+        val scale = Math.sqrt(maxPx.toDouble() / (full.toDouble() / (ss.toLong() * ss)))
         return try {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
                 inSampleSize = ss; inPreferredConfig = Bitmap.Config.ARGB_8888
+                if (scale < 0.999) { inScaled = true; inDensity = 10000; inTargetDensity = (10000 * scale).toInt().coerceAtLeast(1) }
             })
-        } catch (e: OutOfMemoryError) { null }
+        } catch (e: OutOfMemoryError) {
+            try {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+                    inSampleSize = ss * 2; inPreferredConfig = Bitmap.Config.ARGB_8888
+                })
+            } catch (e2: OutOfMemoryError) { null }
+        }
     }
 
     /** Crop rectangle for the ratio, frame orientation and 28/35/50 crop. */

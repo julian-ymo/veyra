@@ -301,8 +301,11 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val s = st ?: return
         val l = LensScanner.lensFor(lenses, focal)
         if (l == null) { status("No usable camera found", 4000); return }
-        cam.open(l, s, prefs.b("raw", true), prefs.b("hiRes", true))
+        cam.open(l, s, prefs.b("raw", true), wantHiRes())
     }
+
+    /** 50MP only for Single and Self-timer; interval, multi-exposure and brackets shoot 12MP (speed + memory). */
+    private fun wantHiRes(): Boolean = prefs.b("hiRes", true) && Drive.current(prefs) in setOf(0, 5)
 
     private fun loadSettings() {
         val s = cam.s
@@ -730,12 +733,14 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     }
 
     private fun setMainRes(l: Lens, hi: Boolean) {
-        val changed = prefs.b("hiRes", true) != hi
+        val before = wantHiRes()
         prefs.setB("hiRes", hi)
+        val changed = before != wantHiRes()
         val wasOn = cam.lens?.key == l.key
         setFocal(l.eq)
         if (changed && wasOn) openCamera()
-        status(if (hi) "${l.maxMp}MP full sensor · JPG" else "${l.mp}MP · RAW + JPG", 1200)
+        status(if (hi && !wantHiRes()) "${l.maxMp}MP is used for Single shots; ${Drive.NAMES[Drive.current(prefs)]} shoots at ${l.mp}MP"
+            else if (hi) "${l.maxMp}MP full sensor · JPG" else "${l.mp}MP · RAW + JPG", 2000)
     }
 
     private fun refreshLensRow() {
@@ -888,7 +893,14 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
                 val card = vbox().apply {
                     setPadding(dp(8), dp(8), dp(8), dp(8))
                     background = roundBg(if (on) C.AMBER else C.CARD2, dp(12).toFloat(), dp(1), if (on) C.AMBER else 0xFF2A2A2A.toInt())
-                    setOnClickListener { Drive.set(prefs, k); buildDrivePanel(); refreshAmRow(); refreshTop() }
+                    setOnClickListener {
+                        val before = wantHiRes()
+                        Drive.set(prefs, k); buildDrivePanel(); refreshAmRow(); refreshTop()
+                        if (before != wantHiRes()) {
+                            openCamera()
+                            if (!wantHiRes()) status("${Drive.NAMES[k]} shoots at 12MP", 1800)
+                        }
+                    }
                 }
                 card.addView(label(Drive.NAMES[k], 13f, if (on) C.BG else C.TEXT, bold = true))
                 card.addView(label(Drive.DESCS[k], 10f, if (on) 0xFF3A3A3A.toInt() else C.DIM2).apply { maxLines = 2 })

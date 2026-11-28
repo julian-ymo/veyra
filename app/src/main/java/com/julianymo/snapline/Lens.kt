@@ -72,16 +72,19 @@ object LensScanner {
             else {
                 val cur = out[dup]
                 // Same focal length: keep the one that can shoot the most pixels, then the one that opens on its own.
-                val better = l.maxMp > cur.maxMp ||
-                    (l.maxMp == cur.maxMp && cur.physicalId != null && l.physicalId == null) ||
-                    (l.maxMp == cur.maxMp && cur.physicalId == l.physicalId && l.cameraId == mainId && cur.cameraId != mainId)
+                // Same focal length: a camera that opens on its own always wins (hidden sub-cameras may be
+                // locked); between equals, the one that can shoot the most pixels, then the main camera id.
+                val lOwn = l.physicalId == null; val cOwn = cur.physicalId == null
+                val better = (lOwn && !cOwn) ||
+                    (lOwn == cOwn && l.maxMp > cur.maxMp) ||
+                    (lOwn == cOwn && l.maxMp == cur.maxMp && l.cameraId == mainId && cur.cameraId != mainId)
                 if (better) out[dup] = l
             }
         }
         // The main camera = the most powerful normal lens (18–40mm): most pixels, then the phone's own
         // main camera id. With no lens in that range, the lens closest to 25mm.
         val normal = out.filter { it.eq in 18..40 }
-        val main = normal.sortedWith(compareBy<Lens>({ -it.maxMp }, { -it.mp }, { if (it.cameraId == mainId && it.physicalId == null) 0 else 1 }, { abs(it.eq - 25) })).firstOrNull()
+        val main = normal.sortedWith(compareBy<Lens>({ if (it.physicalId == null) 0 else 1 }, { -it.maxMp }, { -it.mp }, { if (it.cameraId == mainId) 0 else 1 }, { abs(it.eq - 25) })).firstOrNull()
             ?: out.minByOrNull { abs(it.eq - 25) }!!
         mainEq = main.eq
         for (l in out) {
@@ -105,7 +108,12 @@ object LensScanner {
         if (diag <= 0f) return null
         val eq = (f * 43.27f / diag).roundToInt()
         if (eq < 8 || eq > 1200) return null
-        val px = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { it.width.toLong() * it.height } ?: 0L
+        // Normal resolution = the biggest JPEG the phone really hands over (not the sensor array size,
+        // which on 50MP sensors can already say 50MP while photos come out at 12MP).
+        val arrayPx = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { it.width.toLong() * it.height } ?: 0L
+        val px = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(android.graphics.ImageFormat.JPEG)
+            ?.maxOfOrNull { it.width.toLong() * it.height } ?: arrayPx
         val hiRes = pid == null && Build.VERSION.SDK_INT >= 31 &&
             caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR)
         var maxPx = px
