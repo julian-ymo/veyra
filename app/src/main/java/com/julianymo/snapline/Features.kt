@@ -186,29 +186,22 @@ object Stamp {
         c.drawText(text, bmp.width - long * 0.04f, bmp.height - long * 0.04f, p)
     }
 
-    /** Draws a border from [cfg]. The finished picture is always 4:3 (3:4 for upright photos),
-     *  whatever ratio the photo was shot in. Style "None" leaves the photo as shot. */
+    /** Thin border that follows the photo's own shape (nothing cropped): a slim even edge all round
+     *  and a slim strip below with the V logo + VEYRA on the left and the shot details on the right,
+     *  lined up with the photo's edges. */
     fun border(bmp: Bitmap, cfg: BorderCfg, right: String): Bitmap {
-        val style = cfg.style.coerceIn(0, 4)
-        if (style == 0) return bmp
         val w = bmp.width; val h = bmp.height
-        val tall = h > w
-        val a = if (tall) 1f else 4f / 3f
-        val b = if (tall) 4f / 3f else 1f
+        val m = min(w, h).toFloat()
         val handle = if (cfg.showHandle && cfg.handle.isNotBlank()) cfg.handle.trim() else ""
         val anyText = cfg.veyra || handle.isNotEmpty() || right.isNotEmpty()
-        val pf = floatArrayOf(0f, 0.02f, 0.045f, 0.08f, 0.05f)[style]
-        val sf = when { style == 4 -> 0.15f; !anyText -> 0f; style == 1 -> 0.07f; else -> 0.09f }
-        // S = the frame's short side, chosen so the photo keeps its full resolution.
-        val S = max(w / (a - 2 * pf), h / (b - 2 * pf - sf))
-        val W = Math.ceil((a * S).toDouble()).toInt()
-        val H = Math.ceil((b * S).toDouble()).toInt()
-        val pad = S * pf; val strip = S * sf
+        val pad = (m * 0.02f).toInt().coerceAtLeast(2)
+        val strip = if (anyText) (m * 0.07f).toInt() else 0
+        val W = w + pad * 2
+        val H = h + pad * 2 + strip
         val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         c.drawColor(cfg.color)
-        val x = (W - w) / 2f
-        val y = pad + max(0f, (H - pad * 2 - strip - h) / 2f)
+        val x = pad.toFloat(); val y = pad.toFloat()
         c.drawBitmap(bmp, x, y, null)
         if (anyText) {
             val lum = (0.299f * Color.red(cfg.color) + 0.587f * Color.green(cfg.color) + 0.114f * Color.blue(cfg.color)) / 255f
@@ -217,14 +210,10 @@ object Stamp {
             val soft = if (dark) 0xCCF2F2F2.toInt() else 0xCC141414.toInt()
             val redBg = Color.red(cfg.color) > 180 && Color.green(cfg.color) < 110 && Color.blue(cfg.color) < 110
             val dot = if (redBg) Color.WHITE else C.RED
-            // Text band = from the photo's bottom edge to the frame's bottom edge; text is centred in it
-            // and lines up with the photo's left and right edges.
             val bandTop = y + h
             val band = H - bandTop
-            val cap = floatArrayOf(0f, 0.07f, 0.10f, 0.12f, 0.15f)[style]
-            val u = min(band, S * cap)
-            var fsB = u * (if (style == 1) 0.36f else 0.30f)
-            var fsT = u * (if (style == 1) 0.26f else 0.20f)
+            var fsB = band * 0.34f
+            var fsT = band * 0.24f
             val brand = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.brand; letterSpacing = 0.06f; color = ink }
             val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; letterSpacing = 0.12f; color = soft; textAlign = Paint.Align.RIGHT }
             val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; letterSpacing = 0.06f; color = soft }
@@ -241,7 +230,6 @@ object Stamp {
             val n = need()
             if (n > avail && n > 0f) { fsB *= avail / n; fsT *= avail / n; need() }
             val mid = bandTop + band / 2f
-            // Centre caps on the middle line: cap height ≈ 0.72 em (Syncopate) / 0.73 em (Inter).
             fun base(p: Paint) = mid + p.textSize * 0.36f
             var cx = x
             if (cfg.veyra) {
@@ -289,7 +277,7 @@ object Fonts {
 
 /** Border settings: style, colour, text and size. Stored as JSON. */
 data class BorderCfg(
-    var style: Int = 4,              // 0 none, 1 thin, 2 medium, 3 thick, 4 instant
+    var style: Int = 1,              // only the thin border now (kept for old saved settings)
     var color: Int = Color.WHITE,
     var recipe: Boolean = true,
     var settings: Boolean = true,
@@ -320,7 +308,7 @@ data class BorderCfg(
         fun from(s: String?): BorderCfg = try {
             val o = org.json.JSONObject(s ?: "")
             BorderCfg(
-                o.optInt("style", 4), o.optInt("color", Color.WHITE), o.optBoolean("recipe", true),
+                1, o.optInt("color", Color.WHITE), o.optBoolean("recipe", true),
                 o.optBoolean("settings", true), o.optBoolean("date", false), o.optBoolean("showHandle", false),
                 o.optString("handle", ""), o.optBoolean("veyra", true), o.optInt("size", 0)
             )

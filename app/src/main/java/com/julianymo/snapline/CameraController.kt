@@ -86,6 +86,8 @@ class CameraController(ctx: Context, private val listener: Listener) {
     /** True while the main camera shoots at its full sensor resolution (e.g. 50MP). */
     @Volatile var hiResActive = false; private set
     @Volatile var hiResSize: Size? = null; private set
+    /** True when 50MP+ comes from the Android 12 maximum-resolution sensor mode (needs the pixel-mode flag). */
+    @Volatile private var hiResPixelMode = false
     /** Highlight-weighted metering: extra negative EV while bright areas clip. */
     @Volatile var hlComp = 0f; private set
     private var lastHl = 0L
@@ -111,12 +113,22 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 st.setDefaultBufferSize(prev.width, prev.height)
                 var jpegSize = pickLargest(map.getOutputSizes(ImageFormat.JPEG) ?: arrayOf(prev))
                 hiResActive = false; hiResSize = null; hlComp = 0f
-                if (wantHiRes && l.hiResOk && l.physicalId == null && Build.VERSION.SDK_INT >= 31) {
-                    val maxMap = pc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
-                    val big = maxMap?.getOutputSizes(ImageFormat.JPEG)?.maxByOrNull { it.width.toLong() * it.height }
-                    if (big != null && big.width.toLong() * big.height > jpegSize.width.toLong() * jpegSize.height) {
-                        jpegSize = big; hiResActive = true; hiResSize = big
+                hiResPixelMode = false
+                if (wantHiRes && l.hiResOk && l.physicalId == null) {
+                    // 1) the phone's "high resolution" JPEG sizes (how Samsung and others offer 50MP+)
+                    val hr = map.getHighResolutionOutputSizes(ImageFormat.JPEG)?.maxByOrNull { it.width.toLong() * it.height }
+                    if (hr != null && hr.width.toLong() * hr.height > jpegSize.width.toLong() * jpegSize.height) {
+                        jpegSize = hr; hiResActive = true; hiResSize = hr
                     }
+                    // 2) Android 12+ maximum-resolution sensor mode
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        val maxMap = pc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+                        val big = maxMap?.getOutputSizes(ImageFormat.JPEG)?.maxByOrNull { it.width.toLong() * it.height }
+                        if (big != null && big.width.toLong() * big.height > jpegSize.width.toLong() * jpegSize.height) {
+                            jpegSize = big; hiResActive = true; hiResSize = big; hiResPixelMode = true
+                        }
+                    }
+                    AppLog.add("hires sizes: highRes=$hr maxRes=${if (hiResPixelMode) jpegSize else null} using=${if (hiResActive) jpegSize else "normal"}")
                 }
                 jpegReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 2)
                 if (wantRaw && l.rawOk && !hiResActive) {
@@ -177,7 +189,8 @@ class CameraController(ctx: Context, private val listener: Listener) {
             override fun onConfigureFailed(ss: CameraCaptureSession) {
                 if (hiResActive && token == openToken) {
                     // Full-resolution stream refused: fall back to the normal size.
-                    hiResActive = false; hiResSize = null
+                    hiResActive = false; hiResSize = null; hiResPixelMode = false
+                    AppLog.add("hi-res session refused, using normal size")
                     val map = physChars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                     val js = map?.getOutputSizes(ImageFormat.JPEG)?.let { pickLargest(it) }
                     if (js != null) {
@@ -195,7 +208,7 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 val outs = surfaces.map { sf ->
                     OutputConfiguration(sf).apply {
                         if (usePhysical) setPhysicalCameraId(l.physicalId)
-                        if (hiResActive && sf === jpegSurface && Build.VERSION.SDK_INT >= 31) {
+                        if (hiResPixelMode && sf === jpegSurface && Build.VERSION.SDK_INT >= 31) {
                             addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
                         }
                     }
@@ -466,7 +479,7 @@ class CameraController(ctx: Context, private val listener: Listener) {
                 val b = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
                 if (!hiResActive) b.addTarget(previewSurface!!)
                 b.addTarget(jr.surface)
-                if (hiResActive && Build.VERSION.SDK_INT >= 31) {
+                if (hiResPixelMode && Build.VERSION.SDK_INT >= 31) {
                     b.set(CaptureRequest.SENSOR_PIXEL_MODE, CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
                 }
                 if (rr != null) b.addTarget(rr.surface)

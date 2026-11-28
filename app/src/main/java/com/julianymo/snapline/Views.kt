@@ -42,7 +42,9 @@ class OverlayView(ctx: Context) : View(ctx) {
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = C.AMBER; style = Paint.Style.STROKE; strokeWidth = ctx.dp(1.5f).toFloat()
     }
-    private val gridP = Paint().apply { color = 0x24FFFFFF; strokeWidth = 1f }
+    // Grid: a soft dark line under a brighter white one, so it shows on both bright and dark scenes.
+    private val gridShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x73000000; strokeWidth = ctx.dp(3f).toFloat() }
+    private val gridP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FFFFFF.toInt(); strokeWidth = ctx.dp(1.5f).toFloat() }
     private val levelP = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = ctx.dp(2).toFloat(); style = Paint.Style.STROKE }
     private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(10).toFloat(); typeface = Typeface.MONOSPACE }
     private val afP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = C.GREEN; style = Paint.Style.STROKE; strokeWidth = ctx.dp(2).toFloat() }
@@ -54,6 +56,8 @@ class OverlayView(ctx: Context) : View(ctx) {
             for (i in 1..2) {
                 val x = f.left + f.width() * i / 3f
                 val y = f.top + f.height() * i / 3f
+                c.drawLine(x, f.top, x, f.bottom, gridShadow)
+                c.drawLine(f.left, y, f.right, y, gridShadow)
                 c.drawLine(x, f.top, x, f.bottom, gridP)
                 c.drawLine(f.left, y, f.right, y, gridP)
             }

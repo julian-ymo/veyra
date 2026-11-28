@@ -117,6 +117,12 @@ object LensScanner {
         val hiRes = pid == null && Build.VERSION.SDK_INT >= 31 &&
             caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR)
         var maxPx = px
+        // Many phones (Samsung, Xiaomi…) list their 50/108/200MP size as a "high resolution" output
+        // instead of the Android 12 maximum-resolution mode.
+        val hrPx = if (pid == null) ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getHighResolutionOutputSizes(android.graphics.ImageFormat.JPEG)
+            ?.maxOfOrNull { it.width.toLong() * it.height } ?: 0L else 0L
+        maxPx = maxOf(maxPx, hrPx)
         if (hiRes) {
             ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
                 ?.getOutputSizes(android.graphics.ImageFormat.JPEG)
@@ -136,7 +142,7 @@ object LensScanner {
             apertures = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: FloatArray(0),
             minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
             ois = ois,
-            hiResOk = hiRes && maxPx > px,
+            hiResOk = (hiRes || hrPx > 0L) && maxPx > px,
             sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
             front = ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT,
         )

@@ -179,15 +179,6 @@ class BorderEditActivity : Activity() {
     private fun build() {
         while (body.childCount > 1) body.removeViewAt(1)
 
-        body.addView(sectionTitle("Style"))
-        val styles = hbox()
-        for (i in BorderCfg.STYLES.indices) {
-            val p = pill(BorderCfg.STYLES[i], cfg.style == i, mono = false) { cfg.style = i; build(); update() }
-            p.textSize = 11f
-            styles.addView(p, lp(0, WRAP, 1f)); p.margin(this, l = 2, r = 2)
-        }
-        body.addView(styles, lp(MATCH, WRAP))
-
         body.addView(sectionTitle("Colour"))
         val colors = hbox()
         for (i in BorderCfg.COLORS.indices) {
@@ -235,8 +226,6 @@ class BorderEditActivity : Activity() {
         }
         body.addView(handle, lp(MATCH, WRAP))
 
-        body.addView(sectionTitle("Border size"))
-        body.addView(label("Always 4:3 — upright photos get 3:4. The border fills the space around any shot ratio.", 12f, C.DIM2))
 
         val row = hbox().apply {
             background = roundBg(C.CARD, dp(12).toFloat())
