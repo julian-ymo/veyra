@@ -13,7 +13,8 @@ data class Lens(
     val cameraId: String,
     val physicalId: String?,
     val eq: Int,
-    val mp: Int,
+    val mp: Int,          // normal (binned) resolution
+    val maxMp: Int = mp,  // full sensor resolution when the app can shoot it, else = mp
     val rawOk: Boolean,
     val manualOk: Boolean,
     val apertures: FloatArray,
@@ -70,15 +71,18 @@ object LensScanner {
             if (dup < 0) out.add(l)
             else {
                 val cur = out[dup]
-                val better = (cur.physicalId != null && l.physicalId == null) ||
-                    (cur.physicalId == l.physicalId && l.cameraId == mainId && cur.cameraId != mainId)
+                // Same focal length: keep the one that can shoot the most pixels, then the one that opens on its own.
+                val better = l.maxMp > cur.maxMp ||
+                    (l.maxMp == cur.maxMp && cur.physicalId != null && l.physicalId == null) ||
+                    (l.maxMp == cur.maxMp && cur.physicalId == l.physicalId && l.cameraId == mainId && cur.cameraId != mainId)
                 if (better) out[dup] = l
             }
         }
-        // The main camera is the phone's first back camera, as long as it looks like a normal
-        // main lens (18–40mm); otherwise the lens closest to 25mm.
-        val first = out.firstOrNull { it.cameraId == mainId && it.physicalId == null }
-        val main = first?.takeIf { it.eq in 18..40 } ?: out.minByOrNull { abs(it.eq - 25) }!!
+        // The main camera = the most powerful normal lens (18–40mm): most pixels, then the phone's own
+        // main camera id. With no lens in that range, the lens closest to 25mm.
+        val normal = out.filter { it.eq in 18..40 }
+        val main = normal.sortedWith(compareBy<Lens>({ -it.maxMp }, { -it.mp }, { if (it.cameraId == mainId && it.physicalId == null) 0 else 1 }, { abs(it.eq - 25) })).firstOrNull()
+            ?: out.minByOrNull { abs(it.eq - 25) }!!
         mainEq = main.eq
         for (l in out) {
             val x = l.eq.toFloat() / main.eq
@@ -101,11 +105,15 @@ object LensScanner {
         if (diag <= 0f) return null
         val eq = (f * 43.27f / diag).roundToInt()
         if (eq < 8 || eq > 1200) return null
-        var px = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { it.width.toLong() * it.height } ?: 0L
-        if (Build.VERSION.SDK_INT >= 31) {
-            ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION)?.let {
-                px = maxOf(px, it.width.toLong() * it.height)
-            }
+        val px = ch.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let { it.width.toLong() * it.height } ?: 0L
+        val hiRes = pid == null && Build.VERSION.SDK_INT >= 31 &&
+            caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR)
+        var maxPx = px
+        if (hiRes) {
+            ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+                ?.getOutputSizes(android.graphics.ImageFormat.JPEG)
+                ?.maxOfOrNull { it.width.toLong() * it.height }
+                ?.let { maxPx = maxOf(maxPx, it) }
         }
         val ois = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
             ?.contains(CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
@@ -114,13 +122,13 @@ object LensScanner {
             physicalId = pid,
             eq = eq,
             mp = (px / 1_000_000.0).roundToInt(),
+            maxMp = (maxPx / 1_000_000.0).roundToInt(),
             rawOk = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW),
             manualOk = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR),
             apertures = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES) ?: FloatArray(0),
             minFocus = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
             ois = ois,
-            hiResOk = Build.VERSION.SDK_INT >= 31 &&
-                caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR),
+            hiResOk = hiRes && maxPx > px,
             sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
             front = ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT,
         )

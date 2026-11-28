@@ -44,7 +44,7 @@ class SetupActivity : Activity() {
             val info = vbox().apply { setPadding(dp(12), 0, 0, 0) }
             info.addView(label(l.name, 14f, bold = true))
             val ap = if (l.apertures.isNotEmpty()) String.format(Locale.US, "F%.1f", l.apertures[0]) else "F?"
-            info.addView(label("${l.mp}MP · $ap" + (if (l.ois) " · OIS" else "") + (if (l.rawOk) " · RAW ✓" else " · no RAW"), 11f, C.DIM, mono = true))
+            info.addView(label("${l.maxMp}MP · $ap" + (if (l.ois) " · OIS" else "") + (if (l.rawOk) " · RAW ✓" else " · no RAW"), 11f, C.DIM, mono = true))
             row.addView(info, lp(0, WRAP, 1f))
             row.addView(label("${l.eq}mm", 16f, mono = true, bold = true))
             body.addView(row, lp(MATCH, WRAP)); row.margin(this, b = 8)
@@ -56,7 +56,7 @@ class SetupActivity : Activity() {
         val anyManual = lenses.any { it.manualOk }
         val anyFocus = lenses.any { it.minFocus > 0f }
         val realAp = lenses.any { it.apertures.size > 1 }
-        val maxMp = lenses.maxOfOrNull { it.mp } ?: 0
+        val maxMp = lenses.maxOfOrNull { it.maxMp } ?: 0
         val feats = listOf(
             "RAW (DNG)" to anyRaw, "Full ${maxMp}MP sensor" to (maxMp > 0), "Manual shutter / ISO" to anyManual,
             "Manual focus" to anyFocus, "Optical stabilisation" to lenses.any { it.ois },
@@ -466,7 +466,7 @@ class MenuActivity : Activity() {
         addRow("Aspect ratio", Opt.RATIO_NAMES[prefs.i("ratio", 0)]) { cycle("ratio", 0, Opt.RATIOS.size) }
         addRow("File format", if (!rawOk) "JPG (no RAW on this phone)" else if (prefs.b("raw", true)) "DNG + JPG" else "JPG", prefs.b("raw", true) && rawOk) { if (rawOk) flip("raw", true) }
         val hiResLens = lenses.firstOrNull { it.hiResOk && it.name == "Main" }
-        if (hiResLens != null) addRow("Full resolution (${hiResLens.mp}MP)", if (prefs.b("hiRes", false)) "On · main camera, no RAW" else "Off · 12MP", prefs.b("hiRes", false)) { flip("hiRes", false) }
+        if (hiResLens != null) addRow("Full resolution (${hiResLens.maxMp}MP)", if (prefs.b("hiRes", true)) "On · main camera, no RAW" else "Off · ${hiResLens.mp}MP + RAW", prefs.b("hiRes", true)) { flip("hiRes", true) }
         else addRow("Full resolution", "Not offered by this phone") { }
         addRow("Date stamp", onOff(prefs.b("stamp", false)), prefs.b("stamp", false)) { flip("stamp", false) }
         val bOn = prefs.b("borderOn", false)

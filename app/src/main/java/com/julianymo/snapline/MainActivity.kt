@@ -301,7 +301,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         val s = st ?: return
         val l = LensScanner.lensFor(lenses, focal)
         if (l == null) { status("No usable camera found", 4000); return }
-        cam.open(l, s, prefs.b("raw", true), prefs.b("hiRes", false))
+        cam.open(l, s, prefs.b("raw", true), prefs.b("hiRes", true))
     }
 
     private fun loadSettings() {
@@ -648,13 +648,15 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         ndBtn.text = if (nd > 0) "ND$nd" else "ND"
         ndBtn.setTextColor(if (nd > 0) C.AMBER else C.DIM)
         val drive = prefs.i("drive", 0)
-        fileTv.text = (if (cam.hiResActive) "${cam.lens?.mp ?: ""}MP " else "") +
+        fileTv.text = (if (cam.hiResActive) "${cam.lens?.maxMp ?: ""}MP " else "") +
             (if (cam.rawActive) "RAW+JPG" else "JPG") +
             Opt.METER_TAGS[cam.s.meter.coerceIn(0, 3)]
         val lens = LensScanner.lensFor(lenses, focal)
         if (lens != null) {
             val crop = focal > lens.eq + 1
-            focalTv.text = "${focal}mm · ${lens.name}${if (crop) " crop" else ""} · ${lens.mp}MP"
+            // Show what this shot will really be: full sensor when hi-res is running on this lens.
+            val mp = if (cam.hiResActive && cam.lens?.key == lens.key) lens.maxMp else lens.mp
+            focalTv.text = "${focal}mm · ${lens.name}${if (crop) " crop" else ""} · ${mp}MP"
         }
     }
 

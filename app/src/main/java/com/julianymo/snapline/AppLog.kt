@@ -52,7 +52,7 @@ object AppLog {
         sb.append("Memory limit: ").append(Runtime.getRuntime().maxMemory() / (1024 * 1024)).append(" MB\n\nCameras:\n")
         try {
             for (l in LensScanner.scan(ctx)) {
-                sb.append("  ").append(l.key).append("  ").append(l.eq).append("mm ").append(l.mp).append("MP")
+                sb.append("  ").append(l.key).append("  ").append(l.eq).append("mm ").append(l.mp).append("/").append(l.maxMp).append("MP")
                     .append(" sensor=").append(l.sensorOrientation)
                     .append(if (l.rawOk) " RAW" else "").append(if (l.manualOk) " MANUAL" else "")
                     .append(if (l.hiResOk) " HIRES" else "").append(if (l.front) " FRONT" else "")
@@ -61,7 +61,7 @@ object AppLog {
         } catch (e: Throwable) { sb.append("  (scan failed: ").append(e.message).append(")\n") }
         val p = Prefs(ctx)
         sb.append("\nSettings: auto=").append(p.b("auto", true)).append(" vfRot=").append(p.i("vfRot", 0))
-            .append(" blocked=").append(p.s("blocked") ?: "").append(" hiRes=").append(p.b("hiRes", false)).append('\n')
+            .append(" blocked=").append(p.s("blocked") ?: "").append(" hiRes=").append(p.b("hiRes", true)).append('\n')
         val log = File(ctx.filesDir, "log.txt")
         if (log.exists()) sb.append("\nRecent log:\n").append(log.readLines().takeLast(60).joinToString("\n")).append('\n')
         crash(ctx)?.let { sb.append("\nLast crash:\n").append(it.take(6000)).append('\n') }
