@@ -466,7 +466,7 @@ class MenuActivity : Activity() {
         addRow("Aspect ratio", Opt.RATIO_NAMES[prefs.i("ratio", 0)]) { cycle("ratio", 0, Opt.RATIOS.size) }
         addRow("File format", if (!rawOk) "JPG (no RAW on this phone)" else if (prefs.b("raw", true)) "DNG + JPG" else "JPG", prefs.b("raw", true) && rawOk) { if (rawOk) flip("raw", true) }
         val hiResLens = lenses.firstOrNull { it.hiResOk && it.name == "Main" }
-        if (hiResLens != null) addRow("Full resolution (${hiResLens.maxMp}MP)", if (prefs.b("hiRes", true)) "On · main camera, no RAW" else "Off · ${hiResLens.mp}MP + RAW", prefs.b("hiRes", true)) { flip("hiRes", true) }
+        if (hiResLens != null) addRow("1× resolution", if (prefs.b("hiRes", true)) "${hiResLens.maxMp}MP · JPG" else "${hiResLens.mp}MP · RAW + JPG", prefs.b("hiRes", true)) { flip("hiRes", true) }
         else addRow("Full resolution", "Not offered by this phone") { }
         addRow("Date stamp", onOff(prefs.b("stamp", false)), prefs.b("stamp", false)) { flip("stamp", false) }
         val bOn = prefs.b("borderOn", false)

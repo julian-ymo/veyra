@@ -699,10 +699,52 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         }
     }
 
+    /** 1× chip with a built-in 12MP | 50MP switch (normal binned mode + RAW, or the full sensor). */
+    private fun mainChip(l: Lens, on: Boolean): View {
+        val hi = prefs.b("hiRes", true)
+        val wrap = hbox().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = roundBg(0, dp(19).toFloat(), dp(1), if (on) C.AMBER else C.LINE)
+        }
+        val x = label(l.zoom, 12f, if (on) C.AMBER else C.TEXT, mono = true, bold = true).apply {
+            gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(6), 0); minHeight = dp(30)
+            contentDescription = "Main camera, ${l.eq}mm"
+            setOnClickListener { setFocal(l.eq) }
+        }
+        wrap.addView(x)
+        fun seg(text: String, sel: Boolean, desc: String, act: () -> Unit) = label(text, 11f, if (sel) C.BG else C.DIM, mono = true, bold = true).apply {
+            gravity = Gravity.CENTER; setPadding(dp(9), 0, dp(9), 0); minHeight = dp(30)
+            background = if (sel) roundBg(C.AMBER, dp(15).toFloat()) else null
+            contentDescription = desc
+            setOnClickListener { act() }
+        }
+        wrap.addView(seg("${l.mp}MP", !hi, "Main camera ${l.mp} megapixels, RAW plus JPG") { setMainRes(l, false) })
+        wrap.addView(seg("${l.maxMp}MP", hi, "Main camera full sensor ${l.maxMp} megapixels, JPG only") { setMainRes(l, true) })
+        wrap.setOnLongClickListener {
+            status("${l.mp}MP: RAW + JPG, faster, better in low light  ·  ${l.maxMp}MP: JPG only, most detail", 3500); true
+        }
+        wrap.rotation = if (abs(rotTarget()) == 90f) 0f else rotTarget()   // a wide chip turned sideways would overlap its neighbours
+        wrap.margin(this, l = 3, r = 3)
+        return wrap
+    }
+
+    private fun setMainRes(l: Lens, hi: Boolean) {
+        val changed = prefs.b("hiRes", true) != hi
+        prefs.setB("hiRes", hi)
+        val wasOn = cam.lens?.key == l.key
+        setFocal(l.eq)
+        if (changed && wasOn) openCamera()
+        status(if (hi) "${l.maxMp}MP full sensor · JPG" else "${l.mp}MP · RAW + JPG", 1200)
+    }
+
     private fun refreshLensRow() {
         lensRow.removeAllViews()
         val cur = LensScanner.lensFor(lenses, focal)
         for (l in lenses) {
+            if (l.name == "Main" && l.hiResOk && l.maxMp > l.mp) {
+                lensRow.addView(mainChip(l, l.key == cur?.key)); continue
+            }
             val p = pill(l.zoom, l.key == cur?.key) { setFocal(l.eq) }
             p.contentDescription = "${l.name} camera, ${l.eq}mm"
             p.rotation = rotTarget()
