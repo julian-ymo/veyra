@@ -23,6 +23,13 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Fetch fonts (Syncopate Bold for the VEYRA wordmark, Inter for border text)
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          curl -fsSL --retry 3 -o app/src/main/assets/fonts/syncopate_bold.ttf https://github.com/google/fonts/raw/main/ofl/syncopate/Syncopate-Bold.ttf || echo "::warning::Syncopate download failed"
+          curl -fsSL --retry 3 -o app/src/main/assets/fonts/inter.ttf "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf" || echo "::warning::Inter download failed"
+          ls -la app/src/main/assets/fonts
+
       - name: Build release APK
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties

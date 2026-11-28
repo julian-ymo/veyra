@@ -75,8 +75,10 @@ object LensScanner {
                 if (better) out[dup] = l
             }
         }
-        val main = out.firstOrNull { it.cameraId == mainId && it.physicalId == null }
-            ?: out.minByOrNull { abs(it.eq - 25) }!!
+        // The main camera is the phone's first back camera, as long as it looks like a normal
+        // main lens (18–40mm); otherwise the lens closest to 25mm.
+        val first = out.firstOrNull { it.cameraId == mainId && it.physicalId == null }
+        val main = first?.takeIf { it.eq in 18..40 } ?: out.minByOrNull { abs(it.eq - 25) }!!
         mainEq = main.eq
         for (l in out) {
             val x = l.eq.toFloat() / main.eq

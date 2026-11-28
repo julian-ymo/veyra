@@ -154,14 +154,15 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         AppLog.init(this)
+        Fonts.init(this)
         prefs = Prefs(this)
         store = RecipeStore(this)
         log = ShotLog(this)
         cam = CameraController(this, this)
         lenses = usableLenses()
         val stops = LensScanner.stops(lenses)
-        focal = prefs.i("focal", LensScanner.mainEq)
-        if (stops.none { it.first == focal }) focal = lenses.firstOrNull { it.name == "Main" }?.eq ?: stops.firstOrNull()?.first ?: 28
+        // Always open on 1× — the main camera at its own focal length.
+        focal = lenses.firstOrNull { it.name == "Main" }?.eq ?: stops.firstOrNull()?.first ?: 28
         loadSettings()
         buildUi()
         if (!prefs.b("setupDone", false)) startActivity(Intent(this, SetupActivity::class.java))
@@ -1152,10 +1153,17 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             bokehF = bokeh,
             stamp = prefs.b("stamp", false),
             border = if (prefs.b("borderOn", false)) BorderCfg.from(prefs.s("borderCfg")) else null,
-            exposure = listOf("${focal}mm", lastVals[1].removeSuffix("·look").takeIf { it.startsWith("F") }, lastVals[0].takeIf { it.isNotBlank() },
+            exposure = listOf(lensLabel(), lastVals[1].removeSuffix("·look").takeIf { it.startsWith("F") }, lastVals[0].takeIf { it.isNotBlank() },
                 lastVals[2].removePrefix("A").takeIf { it.isNotBlank() }?.let { "ISO$it" }).filterNotNull().joinToString(" "),
             location = if (prefs.b("gps", false)) Geo.latest else null,
         )
+    }
+
+    /** "1× Main", "0.6× Wide", "3× Tele", plus the crop for 28/35/50 (e.g. "1× Main 35mm"). */
+    private fun lensLabel(): String {
+        val l = LensScanner.lensFor(lenses, focal) ?: return "${focal}mm"
+        val short = when { l.name == "Main" -> "Main"; l.name.startsWith("Tele") -> "Tele"; else -> "Wide" }
+        return "${l.zoom} $short" + if (focal > l.eq + 1) " ${focal}mm" else ""
     }
 
     private fun newName() = "VRA_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())

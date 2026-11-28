@@ -191,7 +191,8 @@ object Stamp {
         val w = bmp.width; val h = bmp.height
         val m = min(w, h).toFloat()
         val pad = (m * floatArrayOf(0f, 0.015f, 0.035f, 0.06f, 0.045f)[cfg.style.coerceIn(0, 4)]).toInt()
-        val left = listOfNotNull(if (cfg.veyra) "VEYRA" else null, if (cfg.showHandle && cfg.handle.isNotBlank()) cfg.handle else null).joinToString("   ")
+        val handle = if (cfg.showHandle && cfg.handle.isNotBlank()) cfg.handle else ""
+        val left = (if (cfg.veyra) "VEYRA" else "") + handle
         val anyText = cfg.style > 0 && (left.isNotEmpty() || right.isNotEmpty())
         val strip = when {
             cfg.style == 4 -> (m * 0.16f).toInt()
@@ -218,27 +219,75 @@ object Stamp {
         if (anyText) {
             val lum = (0.299f * Color.red(cfg.color) + 0.587f * Color.green(cfg.color) + 0.114f * Color.blue(cfg.color)) / 255f
             val dark = lum < 0.5f
-            val textCol = if (dark) 0xFFCFCFCF.toInt() else 0xFF3A3A3A.toInt()
-            val accent = if (dark) C.AMBER else 0xFF9A5A10.toInt()
-            var fs = if (cfg.style == 4) strip * 0.26f else strip * 0.42f
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = fs; typeface = Typeface.MONOSPACE }
-            val avail = W - pad * 2 - fs * 2
-            val need = p.measureText(left) + p.measureText(right)
-            if (need > avail && need > 0) { fs *= avail / need; p.textSize = fs }
+            val ink = if (dark) 0xFFF2F2F2.toInt() else 0xFF141414.toInt()
+            val soft = if (dark) 0xFFBDBDBD.toInt() else 0xFF555555.toInt()
+            val rightUp = right.uppercase(Locale.US)
+            var fs = if (cfg.style == 4) strip * 0.24f else strip * 0.40f
+            val brand = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.brand; letterSpacing = 0.06f; color = ink }
+            val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.body; letterSpacing = 0.12f; color = soft; textAlign = Paint.Align.RIGHT }
+            fun widths(f: Float): Float {
+                brand.textSize = f * 1.05f; body.textSize = f * 0.62f
+                val logo = if (cfg.veyra) f * 1.25f + f * 0.45f else 0f
+                val word = if (cfg.veyra) brand.measureText("VEYRA") else 0f
+                val h = if (handle.isNotEmpty()) body.measureText("   " + handle.uppercase(Locale.US)) else 0f
+                return logo + word + h + f * 2f + body.measureText(rightUp)
+            }
+            val avail = (W - pad * 2).toFloat()
+            var need = widths(fs)
+            if (need > avail && need > 0) { fs *= avail / need; need = widths(fs) }
             val areaTop = y + h
-            val base = areaTop + (H - areaTop) / 2f + fs * 0.35f
+            val mid = areaTop + (H - areaTop) / 2f
             val lx = x.coerceAtLeast(pad.toFloat())
             val rx = (x + w).coerceAtMost((W - pad).toFloat())
-            if (left.isNotEmpty()) {
-                p.color = accent; p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); p.textAlign = Paint.Align.LEFT
-                c.drawText(left, lx, base, p)
+            var cx = lx
+            if (cfg.veyra) {
+                val s = fs * 1.25f
+                Logo.draw(c, cx, mid - s / 2f, s, dark)
+                cx += s + fs * 0.45f
+                c.drawText("VEYRA", cx, mid + brand.textSize * 0.36f, brand)
+                cx += brand.measureText("VEYRA")
             }
-            if (right.isNotEmpty()) {
-                p.color = textCol; p.typeface = Typeface.MONOSPACE; p.textAlign = Paint.Align.RIGHT
-                c.drawText(right, rx, base, p)
+            if (handle.isNotEmpty()) {
+                val hp = Paint(body).apply { textAlign = Paint.Align.LEFT; color = ink }
+                c.drawText("   " + handle.uppercase(Locale.US), cx, mid + hp.textSize * 0.36f, hp)
             }
+            if (rightUp.isNotEmpty()) c.drawText(rightUp, rx, mid + body.textSize * 0.36f, body)
         }
         return out
+    }
+}
+
+/** The app's V mark: rounded square, V stroke and amber dot. */
+object Logo {
+    fun draw(c: Canvas, x: Float, y: Float, size: Float, onDark: Boolean) {
+        val k = size / 108f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = if (onDark) 0xFFF2F2F2.toInt() else 0xFF0B0B0C.toInt()
+        c.drawRoundRect(x, y, x + size, y + size, 24f * k, 24f * k, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 9f * k
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        p.color = if (onDark) 0xFF141414.toInt() else 0xFFEDEDED.toInt()
+        val path = android.graphics.Path()
+        path.moveTo(x + 35f * k, y + 35.5f * k); path.lineTo(x + 54f * k, y + 72.5f * k); path.lineTo(x + 73f * k, y + 35.5f * k)
+        c.drawPath(path, p)
+        p.style = Paint.Style.FILL
+        p.color = C.AMBER
+        c.drawCircle(x + 73f * k, y + 35.5f * k, 6f * k, p)
+    }
+}
+
+/** Bundled fonts (so the border looks the same on every phone, whatever the system font). */
+object Fonts {
+    var brand: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    var body: Typeface = Typeface.SANS_SERIF
+    private var done = false
+    fun init(ctx: Context) {
+        if (done) return
+        done = true
+        try { brand = Typeface.createFromAsset(ctx.assets, "fonts/syncopate_bold.ttf") } catch (e: Exception) { }
+        try { body = Typeface.createFromAsset(ctx.assets, "fonts/inter.ttf") } catch (e: Exception) { }
     }
 }
 

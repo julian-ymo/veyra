@@ -149,6 +149,7 @@ class BorderEditActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        Fonts.init(this)
         cfg = BorderCfg.from(prefs.s("borderCfg"))
         useNew = prefs.b("borderOn", false)
         intent.getStringExtra("uri")?.let { uri = Uri.parse(it) }
