@@ -504,7 +504,7 @@ class MenuActivity : Activity() {
             if (on && !Geo.allowed(this)) requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 5)
             render()
         }
-        addRow("Focus peaking colour", Opt.PEAK_COLORS[prefs.i("peakCol", 0)]) { cycle("peakCol", 0, Opt.PEAK_COLORS.size) }
+        addRow("Focus peaking colour", Opt.PEAK_COLORS[prefs.i("peakCol", 1)]) { cycle("peakCol", 1, Opt.PEAK_COLORS.size) }
         val vr = prefs.i("vfRot", 0)
         addRow("Viewfinder rotation fix", if (vr == 0) "Off" else "${vr * 90}°", vr != 0) { cycle("vfRot", 0, 4) }
         val perLens = getSharedPreferences("snapline", MODE_PRIVATE).all.keys.count { it.startsWith("vfRot_") }

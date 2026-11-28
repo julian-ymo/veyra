@@ -554,6 +554,10 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
     private fun isTablet() = resources.configuration.smallestScreenWidthDp >= 600
 
     private lateinit var sideRecipes: LinearLayout
+    private var sidePanel: LinearLayout? = null
+
+    /** Right panel ≈ a third of the screen (240–320dp) so the viewfinder keeps most of the width. */
+    private fun panelW(): Int = dp((resources.configuration.screenWidthDp * 0.34f).toInt().coerceIn(240, 320))
 
     private fun buildTablet(root: LinearLayout, holder: FrameLayout, bottom: LinearLayout) {
         isHoriz = true
@@ -561,8 +565,8 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         // left icon column
         topBar.orientation = LinearLayout.VERTICAL
         topBar.gravity = Gravity.CENTER_HORIZONTAL
-        topBar.layoutParams = lp(dp(72), MATCH)
-        topBar.setPadding(dp(8), dp(16), dp(8), dp(16))
+        topBar.layoutParams = lp(dp(64), MATCH)
+        topBar.setPadding(dp(6), dp(16), dp(6), dp(16))
         topSpacer.layoutParams = lp(1, 0, 1f)
         fileTv.gravity = Gravity.CENTER
         for (v in listOf(fileTv, ratioBtn, ndBtn, menuBtn)) v.margin(this, t = 10)
@@ -593,13 +597,15 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         }
         links.addView(all, lp(0, WRAP, 1f)); links.addView(edit, lp(0, WRAP, 1f)); edit.margin(this, l = 8)
         panel.addView(links, lp(MATCH, WRAP))
-        recipeBtn.visibility = View.GONE
+        recipeBtn.visibility = View.INVISIBLE   // keeps its space so the shutter stays centred
+        recipeBtn.isClickable = false
         bottom.orientation = LinearLayout.HORIZONTAL
         bottom.gravity = Gravity.CENTER
         bottom.setPadding(dp(16), dp(8), dp(16), dp(6))
         bSp1.layoutParams = lp(0, 1, 1f); bSp2.layoutParams = lp(0, 1, 1f)
         panel.addView(bottom, lp(MATCH, WRAP))
-        root.addView(panel, lp(dp(300), MATCH))
+        sidePanel = panel
+        root.addView(panel, lp(panelW(), MATCH))
         for (t in reads) t?.textSize = 16f
         refreshAmRow()
     }
@@ -683,7 +689,11 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
             val locked = auto && i != 3
             val col = if (locked) C.DIM2 else if (dialKey == i || i == 1) C.AMBER else C.TEXT
             reads[i]?.text = readText(heads[i], vals[i], col)
-            reads[i]?.background = if (dialKey == i) roundBg(C.CARD2, dp(10).toFloat(), dp(1), C.AMBER) else null
+            reads[i]?.background = when {
+                dialKey == i -> roundBg(C.CARD2, dp(10).toFloat(), dp(1), C.AMBER)
+                i == 1 && !locked -> roundBg(0, dp(10).toFloat(), dp(1), 0xFF5A5A5A.toInt())
+                else -> null
+            }
         }
     }
 
@@ -712,7 +722,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
      *  Landscape (or tablets / unfolded foldables): the same pieces left to right, like the phone's own camera. */
     private fun applyLayout() {
         val cfg = resources.configuration
-        if (isTablet()) { refreshAmRow(); return }
+        if (isTablet()) { sidePanel?.layoutParams = lp(panelW(), MATCH); refreshAmRow(); return }
         val horiz = cfg.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         isHoriz = horiz
         rootL.orientation = if (horiz) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -903,7 +913,7 @@ class MainActivity : Activity(), CameraController.Listener, SensorEventListener 
         overlay.level = prefs.b("level", true)
         histView.visibility = if (prefs.b("hist", true)) View.VISIBLE else View.GONE
         gl.zebra = prefs.b("zebra", false)
-        gl.peakCol = Opt.PEAK_RGB[prefs.i("peakCol", 0).coerceIn(0, 3)]
+        gl.peakCol = Opt.PEAK_RGB[prefs.i("peakCol", 1).coerceIn(0, 3)]
         gl.rotFix = (rotFor(cam.lens) + (4 - displayIdx()) % 4) % 4
         if (prefs.b("lensesChanged", false)) {
             prefs.setB("lensesChanged", false)
